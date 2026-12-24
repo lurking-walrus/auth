@@ -48,7 +48,11 @@ jobs:
           CHANGED=$(git diff --name-only "$MERGE_BASE" HEAD)
           TOUCHED=$(echo "$CHANGED" | grep -E "$PUBLISHABLE_PATHS" | grep -Ev "$EXEMPT_PATHS" || true)
 
-          git show "$MERGE_BASE:package.json" > /tmp/base-package.json
+          # The first release has no package.json on the base yet; treat its
+          # version as unpublished so the bump and CHANGELOG checks still run.
+          if ! git show "$MERGE_BASE:package.json" > /tmp/base-package.json 2>/dev/null; then
+            echo '{"version":"0.0.0"}' > /tmp/base-package.json
+          fi
           # The package.json fields that change what an app installs or how it resolves.
           SHAPE_CHANGED=$(node -e '
             const a = require("/tmp/base-package.json");
