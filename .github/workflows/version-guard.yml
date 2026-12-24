@@ -1,0 +1,114 @@
+name: Version guard
+
+# release.yml publishes on merge to main whenever package.json carries a version that is not
+# yet on npm. That makes the bump easy to forget: without it, a merge that changes the
+# published package silently ships nothing, and the change sits on main looking released
+# while every app still installs the previous code.
+#
+# This fails such a PR up front. It fires only for changes that reach what an app installs:
+# the source under src/ (tests and test fixtures are exempt), the build scripts and config,
+# and the parts of package.json that shape the package (exports, files, dependencies,
+# peerDependencies, engines).
+#
+# Whenever it requires a bump, it also requires a matching CHANGELOG.md section for the new
+# version: release.yml publishes that section as the GitHub Release notes, so a bump with no
+# changelog entry would ship with none.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Version bump
+    runs-on: ubuntu-latest
+    # Dependabot changes only devDependencies and the lockfile here; keep it out so a
+    # dependency bump is never asked for a package version bump.
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Require a version bump when the published package changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+
+          git fetch --no-tags origin "$BASE_REF"
+          MERGE_BASE=$(git merge-base FETCH_HEAD HEAD)
+
+          # Everything that ends up in dist/: the source (minus tests and fixtures) and the
+          # build scripts and config.
+          PUBLISHABLE_PATHS='^(src/|scripts/|tsdown\.config\.mts$|tsconfig\.build\.json$|tsconfig\.json$)'
+          EXEMPT_PATHS='(\.test\.ts$|^src/test-fixtures/)'
+
+          CHANGED=$(git diff --name-only "$MERGE_BASE" HEAD)
+          TOUCHED=$(echo "$CHANGED" | grep -E "$PUBLISHABLE_PATHS" | grep -Ev "$EXEMPT_PATHS" || true)
+
+          # The first release has no package.json on the base yet; treat its
+          # version as unpublished so the bump and CHANGELOG checks still run.
+          if ! git show "$MERGE_BASE:package.json" > /tmp/base-package.json 2>/dev/null; then
+            echo '{"version":"0.0.0"}' > /tmp/base-package.json
+          fi
+          # The package.json fields that change what an app installs or how it resolves.
+          SHAPE_CHANGED=$(node -e '
+            const a = require("/tmp/base-package.json");
+            const b = require("./package.json");
+            const keys = ["exports", "files", "main", "types", "dependencies", "peerDependencies", "peerDependenciesMeta", "engines", "type", "sideEffects"];
+            const changed = keys.filter((k) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null));
+            process.stdout.write(changed.join(" "));
+          ')
+          if [ -n "$SHAPE_CHANGED" ]; then
+            TOUCHED=$(printf '%s\npackage.json (%s)' "$TOUCHED" "$SHAPE_CHANGED" | sed '/^$/d')
+          fi
+
+          if [ -z "$TOUCHED" ]; then
+            echo "::notice::No published-package files changed, no version bump needed."
+            exit 0
+          fi
+
+          BASE_VERSION=$(node -p "require('/tmp/base-package.json').version")
+          HEAD_VERSION=$(node -p "require('./package.json').version")
+
+          if [ "$BASE_VERSION" = "$HEAD_VERSION" ]; then
+            echo "::error::This PR changes the published package but leaves the version at $HEAD_VERSION."
+            {
+              echo "### Version bump required"
+              echo
+              echo "These change what \`@kornorg/auth\` ships:"
+              echo
+              echo '```'
+              echo "$TOUCHED"
+              echo '```'
+              echo
+              echo "But \`package.json\` is still **$HEAD_VERSION**, which is already on npm."
+              echo "Merging as-is publishes nothing: \`release.yml\` skips a version it has seen."
+              echo
+              echo "Bump it (semver: patch for a fix, a security fix included; minor for a new"
+              echo "option or export; major for anything an app must change to keep working)"
+              echo "and commit that in this PR."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "::notice::Version bumped $BASE_VERSION to $HEAD_VERSION."
+
+          if ! grep -qF "## [$HEAD_VERSION]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no entry for $HEAD_VERSION."
+            {
+              echo "### Changelog entry required"
+              echo
+              echo "\`package.json\` bumped $BASE_VERSION to $HEAD_VERSION, but \`CHANGELOG.md\`"
+              echo "has no \`## [$HEAD_VERSION]\` section."
+              echo
+              echo "\`release.yml\` publishes that section as the GitHub Release notes, so every"
+              echo "published version needs one. Add it in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)"
+              echo "format in this PR."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "::notice::CHANGELOG.md has an entry for $HEAD_VERSION."

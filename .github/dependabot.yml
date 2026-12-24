@@ -1,0 +1,52 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "kornsour"
+    labels:
+      - "dependencies"
+    groups:
+      better-auth:
+        patterns:
+          - "better-auth"
+          - "@better-auth/*"
+      next:
+        patterns:
+          - "next"
+          - "react"
+          - "react-dom"
+          - "@types/react*"
+      drizzle:
+        patterns:
+          - "drizzle-orm"
+          - "drizzle-kit"
+          - "@electric-sql/pglite"
+      biome:
+        patterns:
+          - "@biomejs/*"
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+      build:
+        patterns:
+          - "tsdown"
+          - "typescript"
+      zod:
+        patterns:
+          - "zod"
+          - "next-safe-action"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "ci"

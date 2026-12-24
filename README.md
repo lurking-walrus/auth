@@ -1,9 +1,310 @@
 # @kornorg/auth
 
-Shared sign-in and permissions for Lurking Walrus apps, built from the
-`typescript-template` setup (better-auth, Drizzle, Postgres) and published as a
-versioned npm package. Each app runs it on its own database, pins a version, and
-takes each new version as a Dependabot PR that must pass that app's own tests.
+Sign-in and permissions for Lurking Walrus Next.js apps, extracted from the org's
+`typescript-template` so every app pins a version of the same code instead of copying it.
+Built on [better-auth](https://www.better-auth.com/) and Drizzle over Postgres. Each app
+runs it on its own database: no app shares another's users or sessions.
 
 Design: [typescript-template#167](https://github.com/lurking-walrus/typescript-template/issues/167).
 Standard: `standards/engineering.md` in the org standards repository ("Authentication and authorization").
+Decisions it carries: the template's ADR-0012, ADR-0029, ADR-0030 and ADR-0031.
+
+What every app gets, with nothing to turn on:
+
+- **Closed sign-up.** Only a new install's first account signs up freely; after that,
+  single-use invitations (stored as a SHA-256, expiring, optionally bound to one address).
+  `signupEnabled: true` opens it.
+- **Terms consent.** Every sign-up, by email or by Google, Apple or Microsoft, must carry the
+  current legal version. Checked on the server.
+- **Two-factor required** (authenticator app and backup codes; no emailed codes, no trusted
+  devices), after a password and after a social sign-in alike. `requireTwoFactor: false`
+  makes it optional per person.
+- **Account linking** only when both sides have a verified email.
+- **Rate limits in the database**, so they hold across Lambda instances.
+- **A password reset signs the account out everywhere.**
+- **The password policy on the server** (12 characters or more, common passwords refused),
+  on sign-up, reset and change.
+- **Self-serve account deletion** at `POST /api/auth/account/delete`: typed DELETE, the
+  password (or a sign-in from the last 5 minutes), the second factor; never by a token.
+- **Ownership and roles**: `ownedBy()`, `assertOwnedRefs()`, and `user`/`admin` roles that
+  nobody can set for themselves.
+- **A test kit** that runs these checks, plus cross-account isolation, in the app's own suite.
+
+## Install
+
+```bash
+pnpm add --save-exact @kornorg/auth
+pnpm add better-auth drizzle-orm next next-safe-action react zod   # peers, if not already there
+pnpm add -D vitest @electric-sql/pglite drizzle-kit                # for the test kit
+```
+
+Pin the exact version (no `^`). Every update then arrives as its own Dependabot PR, and it
+merges only when the app's own tests pass (see [Taking updates](#taking-updates)).
+
+Node 24 or later. ESM only.
+
+## Entry points
+
+| Import | What it is |
+| --- | --- |
+| `@kornorg/auth` | `createAuth()`, password policy, roles, ownership helpers, invitations, account deletion, errors |
+| `@kornorg/auth/client` | The browser-safe rules: password policy and Zod schemas, invite-code tidying, roles, two-factor page helpers, deletion rules |
+| `@kornorg/auth/schema` | The Drizzle tables, for the app to re-export from its own schema |
+| `@kornorg/auth/next` | `createAuthHelpers()` (sessions, pages, JSON routes), `createActionClients()`, `toNextJsHandler` |
+| `@kornorg/auth/testing` | The test kit: test database, auth-flow suite, tenant-isolation suite, account-purge coverage |
+
+## Wire it up
+
+### 1. The schema
+
+Re-export the tables from the app's own Drizzle schema, so the app's `drizzle-kit generate`
+writes the migrations:
+
+```ts
+// src/db/schema.ts
+import { user } from "@kornorg/auth/schema";
+
+export * from "@kornorg/auth/schema";
+
+// The app's own tables. One that holds a person's data references user.id with
+// onDelete: "cascade", or is deleted in deleteAccountData (step 2).
+export const note = pgTable("note", {
+	id: text("id").primaryKey(),
+	userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+	// ...
+});
+```
+
+```bash
+pnpm db:generate --name auth-tables   # drizzle-kit generate
+pnpm db:migrate
+```
+
+An app made from the template already has these tables with these exact columns, so the
+switch generates no migration. A new version of this package that changes a table says so in
+its CHANGELOG entry; generate and commit the migration in the Dependabot PR that brings it.
+
+### 2. The auth instance
+
+```ts
+// src/lib/auth.ts
+import { AccountDeletionBlockedError, createAuth } from "@kornorg/auth";
+import { eq } from "drizzle-orm";
+import { LEGAL_VERSION } from "@/content/legal/config";
+import { db } from "@/db";
+import { supportRequest } from "@/db/schema";
+import { env } from "@/env";
+import { sendEmail } from "@/lib/email";
+
+export const auth = createAuth({
+	db,
+	secret: env.BETTER_AUTH_SECRET,
+	baseURL: env.NEXT_PUBLIC_APP_URL,
+	legalVersion: LEGAL_VERSION,
+	signupEnabled: env.NEXT_PUBLIC_SIGNUP_ENABLED,
+	requireTwoFactor: env.REQUIRE_TWO_FACTOR,
+	requireEmailVerification: env.NODE_ENV === "production",
+	social: {
+		google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET },
+		apple: { clientId: env.APPLE_CLIENT_ID, clientSecret: env.APPLE_CLIENT_SECRET },
+	},
+	sendEmail: ({ to, subject, text }) => sendEmail({ to, subject, text }),
+	// The app's part of deleting an account, before the auth rows go.
+	deleteAccountData: async (account) => {
+		try {
+			await cancelBilling(account.id);
+		} catch {
+			throw new AccountDeletionBlockedError(
+				"Your subscription couldn't be cancelled, so the account wasn't deleted. Try again in a minute.",
+			);
+		}
+		await db.delete(supportRequest).where(eq(supportRequest.email, account.email.toLowerCase()));
+	},
+	mobile: { appScheme: APP_SCHEME, development: env.NODE_ENV === "development" },
+});
+
+export type Session = typeof auth.$Infer.Session;
+```
+
+The package reads no environment variables: everything comes in as an option.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `db` | required | The app's Drizzle Postgres database, or a function returning it |
+| `secret` | required | 32 or more random characters; also encrypts two-factor secrets |
+| `baseURL` | required | The app's URL; its host labels the authenticator entry |
+| `legalVersion` | required | The Terms version a sign-up must carry |
+| `sendEmail` | required | Sends `{ kind, to, subject, text, url }` for reset and verification links |
+| `signupEnabled` | `false` | Anyone may sign up without an invitation |
+| `requireTwoFactor` | `true` | Every account needs an authenticator before using the app |
+| `requireEmailVerification` | `true` | A password sign-in waits for a verified email |
+| `social` | none | `google`, `apple`, `microsoft` (`tenantId` optional), each on only with id and secret |
+| `deleteAccountData` | none | The app's cleanup before the auth rows go; throw to stop |
+| `trustedOrigins` | none | Origins trusted on top of `baseURL` |
+| `mobile` | none | `{ appScheme, development }` for an Expo app |
+| `plugins` | none | More better-auth plugins, after this package's, before `nextCookies()` |
+| `schema` | this package's | The auth tables, if the app defines its own copies |
+| `linkExpirySeconds` | `3600` | Lifetime of reset and verification links |
+| `nextCookies` | `true` | Add better-auth's `nextCookies()` last |
+| `advanced` | none | Passed to better-auth (cookie prefix, IP headers) |
+
+None of the hardening can be switched off through these options. `plugins` is for adding
+checks; never use a plugin to undo one of the package's (the test kit would catch most).
+
+### 3. The route handler
+
+```ts
+// src/app/api/auth/[...all]/route.ts
+import { toNextJsHandler } from "@kornorg/auth/next";
+import { auth } from "@/lib/auth";
+
+export const runtime = "nodejs";
+export const { GET, POST } = toNextJsHandler(auth);
+```
+
+### 4. Sessions, pages and actions
+
+```ts
+// src/lib/auth/session.ts
+import { createActionClients, createAuthHelpers } from "@kornorg/auth/next";
+import { auth } from "@/lib/auth";
+
+export const helpers = createAuthHelpers({ auth });
+export const {
+	getSession,
+	requireUser, // pages and actions: sign-in, then two-factor setup, then the user
+	requireRole, // a 404 for anyone without the role
+	requireTwoFactorSetupUser, // the /two-factor/setup page
+	redirectIfSignedIn, // the /two-factor code page
+	withApiSession, // JSON routes: 401, or 403 {"error":"two_factor_required"}
+} = helpers;
+export const { actionClient, authActionClient, adminActionClient } = createActionClients(helpers);
+```
+
+Whether two-factor is required is read from the instance `createAuth()` built, so the
+helpers and the server can't disagree. Paths default to the template's (`/sign-in`,
+`/dashboard`, `/two-factor/setup`); pass `signInPath`, `defaultNext` or
+`twoFactorSetupPath` to change them.
+
+Scope every query with `ownedBy()` and check every id a client sent with `assertOwnedRefs()`:
+
+```ts
+import { assertOwnedRefs, ownedBy } from "@kornorg/auth";
+
+await db.update(note).set(input).where(ownedBy(note.userId, user.id, eq(note.id, input.id)));
+await assertOwnedRefs(db, user.id, [{ table: folder, label: "Folder", id: input.folderId }]);
+```
+
+### 5. Forms
+
+`@kornorg/auth/client` has no server imports, so a form checks exactly what the server will:
+`passwordError`, `passwordScore`, `signUpSchema`, `normalizeInviteCode`,
+`deletionRequestRefusal`, `twoFactorErrorMessage`, `safeNextPath`.
+
+### 6. Operator scripts
+
+An invite script imports `newInvite()` (a code and the hash to store) or `createInvite(db, …)`;
+a role script imports `ROLES`. The template's scripts repeated these lines by hand.
+
+## Run the test kit
+
+Three suites, each a function that registers Vitest tests in the app's own run. The app's
+`vi.mock()` calls stay in its own files.
+
+```ts
+// src/__tests__/auth-flows.test.ts
+import { createAuth } from "@kornorg/auth";
+import { createTestDb, defineAuthFlowSuite } from "@kornorg/auth/testing";
+import * as schema from "@/db/schema";
+import { authOptions } from "@/lib/auth-options"; // the options src/lib/auth.ts passes
+
+defineAuthFlowSuite({
+	createDb: () => createTestDb({ schema, migrationsFolder: "drizzle" }),
+	build: (overrides) => createAuth({ ...authOptions(), nextCookies: false, ...overrides }),
+	legalVersion: LEGAL_VERSION,
+	baseURL: "http://localhost:3000",
+});
+```
+
+It signs up, invites, resets, enrols two-factor, deletes an account and tries to make itself
+an admin, against the app's real migrations and options. `build` must apply every override.
+
+```ts
+// src/__tests__/account-purge.test.ts
+import { defineAccountPurgeSuite } from "@kornorg/auth/testing";
+import * as schema from "@/db/schema";
+
+defineAccountPurgeSuite({
+	schema,
+	explicitlyPurged: {
+		support_request: "Messages from signed-out visitors carry an email, not a user id.",
+	},
+});
+```
+
+It fails when a table neither cascades from `user` nor is named with a reason, so a new table
+can't quietly survive an account deletion.
+
+```ts
+// src/__tests__/tenant-isolation.test.ts
+import { allTables } from "@kornorg/auth";
+import {
+	callAction,
+	callRoute,
+	defineTenantIsolationSuite,
+	discoverActions,
+	discoverRoutes,
+} from "@kornorg/auth/testing";
+
+const routes = discoverRoutes(join(process.cwd(), "src", "app"));
+const actions = discoverActions(join(process.cwd(), "src"), process.cwd());
+
+defineTenantIsolationSuite({
+	routes,
+	actions,
+	routeSpecs: ROUTE_SPECS,
+	actionSpecs: ACTION_SPECS,
+	tables: allTables(schema),
+	expectRoutes: ["GET /api/me"],
+	setup: async () => {
+		// Seed a victim and an attacker, sign in as the attacker (through your vi.mock of the
+		// session), and return { db, victim, attacker }.
+	},
+});
+```
+
+Every route and server action needs a spec: `{ public: "why" }`, or a `check` that calls it as
+the attacker with the victim's ids (`callRoute`, `callAction`). The suite asserts the victim's
+rows didn't change and the answer names none of the victim's ids. A new route without a spec
+fails the suite.
+
+## Taking updates
+
+1. Pin the exact version in `package.json`.
+2. Dependabot opens one PR per new version. Read the Release notes (the CHANGELOG entry).
+3. Merge only when the app's own tests, the three suites above included, pass. A PR that
+   fails them is the package telling the app something changed; it never merges red.
+4. A version that changes a table says so; generate the migration in that PR.
+
+Versions follow semver. A security fix is a patch release, so it reaches every app as a
+small PR as soon as it is published.
+
+## Working on this package
+
+```bash
+pnpm install
+pnpm check        # Biome
+pnpm typecheck    # tsc --noEmit
+pnpm test         # Vitest, PGlite in memory
+pnpm build        # tsdown into dist/
+npm pack --dry-run
+```
+
+A merge to `main` that bumps `version` in `package.json` publishes it to npm with provenance,
+tags `v<version>` and creates the GitHub Release from that version's `CHANGELOG.md` section
+(`.github/workflows/release.yml`). `version-guard.yml` fails a PR that changes what ships
+without a bump and an entry. See [CLAUDE.md](./CLAUDE.md).
+
+## License
+
+MIT
