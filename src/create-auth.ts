@@ -1,0 +1,263 @@
+/**
+ * `createAuth()`: the template's `src/lib/auth.ts` as a factory (typescript-template#167).
+ * Everything the template read from its env, its database module, its legal config, its
+ * email sender and Stripe is an option here, so the package reads no environment variables
+ * and opens no connection of its own. Each app calls it once, with its own database.
+ *
+ *   export const auth = createAuth({
+ *     db,
+ *     secret: env.BETTER_AUTH_SECRET,
+ *     baseURL: env.NEXT_PUBLIC_APP_URL,
+ *     legalVersion: LEGAL_VERSION,
+ *     signupEnabled: env.NEXT_PUBLIC_SIGNUP_ENABLED,
+ *     requireTwoFactor: env.REQUIRE_TWO_FACTOR,
+ *     requireEmailVerification: env.NODE_ENV === "production",
+ *     social: { google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } },
+ *     sendEmail,
+ *     deleteAccountData: async (account) => { ... },
+ *   });
+ */
+import { type BetterAuthOptions, type BetterAuthPlugin, betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { nextCookies as nextCookiesPlugin } from "better-auth/next-js";
+import { accountDeletion, type DeletedAccount } from "./account-deletion";
+import { type PurgeTables, purgeAuthRows } from "./account-purge";
+import { type DatabaseSource, resolveDatabase } from "./database";
+import { hardenedAuthOptions, PASSWORD_RESET_POLICY, type SocialCredentials } from "./hardening";
+import { type MobileOptions, mobileAuth } from "./mobile";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordError } from "./password";
+import { recordAuthPolicy } from "./policy";
+import * as authSchema from "./schema";
+import { USER_ADDITIONAL_FIELDS } from "./user-fields";
+
+/** An email the auth server sends: a reset-password or an email-verification link. */
+export type AuthEmail = {
+	kind: "reset-password" | "verify-email";
+	to: string;
+	subject: string;
+	/** The plain-text body, with the link and how long it lasts. */
+	text: string;
+	/** The link itself, for an app that renders its own body. */
+	url: string;
+};
+
+/** The tables `createAuth` uses. Defaults to `@kornorg/auth/schema`, which the app re-exports. */
+export type AuthSchema = typeof authSchema.authTables & {
+	signupInvite: typeof authSchema.signupInvite;
+};
+
+export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
+	/** The app's Drizzle Postgres database, or a function returning it. */
+	db: DatabaseSource;
+	/** At least 32 random characters. Also encrypts two-factor secrets and backup codes. */
+	secret: string;
+	/** The app's own URL. Its host is also the label an authenticator app shows. */
+	baseURL: string;
+	/**
+	 * The version of the Terms and Privacy pages a person must accept at sign-up. Bump it when
+	 * those pages materially change. The sign-up form must send the same value.
+	 */
+	legalVersion: string;
+	/** Anyone may sign up. Default false: only a new install's first account, and invitations. */
+	signupEnabled?: boolean;
+	/** Every account needs an authenticator before it can use the app. Default true. */
+	requireTwoFactor?: boolean;
+	/**
+	 * Refuse a password sign-in until the email is verified. Default true. The template passes
+	 * `env.NODE_ENV === "production"` so local development and e2e stay frictionless.
+	 */
+	requireEmailVerification?: boolean;
+	/** Google, Apple and Microsoft, each registered only when both its id and secret are set. */
+	social?: SocialCredentials;
+	/** Sends the reset-password and email-verification messages. */
+	sendEmail: (email: AuthEmail) => Promise<void>;
+	/**
+	 * The app's own part of deleting an account, run before the auth rows go: cancel billing,
+	 * delete rows that name the person without a foreign key to `user.id`. Throw
+	 * `AccountDeletionBlockedError` with a message the person may see to stop the deletion;
+	 * any other error stops it with a generic message. Nothing is deleted when it throws.
+	 */
+	deleteAccountData?: (account: DeletedAccount) => Promise<void>;
+	/** Origins trusted on top of `baseURL`'s own. */
+	trustedOrigins?: string[];
+	/** An Expo app on the same backend (the template's ADR-0026). */
+	mobile?: MobileOptions;
+	/**
+	 * More better-auth plugins, placed after this package's and before `nextCookies()`. They
+	 * are for adding checks, never for undoing one of the package's.
+	 */
+	plugins?: P;
+	/** The auth tables, when the app defines its own copies. Defaults to `@kornorg/auth/schema`. */
+	schema?: Partial<AuthSchema>;
+	/** How long reset-password and email-verification links last, in seconds. Default 3600. */
+	linkExpirySeconds?: number;
+	/** Add better-auth's `nextCookies()` (last, as it must be). Default true. */
+	nextCookies?: boolean;
+	/** Passed through to better-auth (cookie prefix, secure cookies, IP headers). */
+	advanced?: BetterAuthOptions["advanced"];
+};
+
+/** "1 hour", "2 hours", "30 minutes": how a link lifetime reads in an email. */
+export function durationLabel(seconds: number): string {
+	if (seconds % 3600 === 0) {
+		const hours = seconds / 3600;
+		return `${hours} hour${hours === 1 ? "" : "s"}`;
+	}
+	const minutes = Math.max(1, Math.round(seconds / 60));
+	return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
+/** The routes that set a password, and the body field each carries it in. */
+const PASSWORD_FIELDS: Record<string, "password" | "newPassword"> = {
+	"/sign-up/email": "password",
+	"/reset-password": "newPassword",
+	"/change-password": "newPassword",
+};
+
+/**
+ * The full password policy on every route that sets one (defense in depth: the client form
+ * can be bypassed). better-auth checks only the length natively.
+ */
+export function passwordPolicyRefusal(path: string | undefined, body: unknown): string | null {
+	const field = path ? PASSWORD_FIELDS[path] : undefined;
+	if (!field) return null;
+	const pw = (body as Record<string, unknown> | undefined)?.[field];
+	return typeof pw === "string" ? passwordError(pw) : null;
+}
+
+export { type AuthPolicy, authPolicyOf } from "./policy";
+
+export function createAuth<const P extends BetterAuthPlugin[] = []>(options: CreateAuthOptions<P>) {
+	if (!options.secret) throw new Error("createAuth: `secret` is required.");
+	if (!options.baseURL) throw new Error("createAuth: `baseURL` is required.");
+	if (!options.legalVersion) throw new Error("createAuth: `legalVersion` is required.");
+
+	const requireTwoFactor = options.requireTwoFactor ?? true;
+	const signupEnabled = options.signupEnabled ?? false;
+	const linkExpirySeconds = options.linkExpirySeconds ?? 60 * 60;
+	const linkExpiryLabel = durationLabel(linkExpirySeconds);
+	const tables = {
+		...authSchema.authTables,
+		signupInvite: authSchema.signupInvite,
+		...options.schema,
+	};
+	const mobile = options.mobile ? mobileAuth(options.mobile) : null;
+
+	const hardening = hardenedAuthOptions({
+		database: options.db,
+		legalVersion: options.legalVersion,
+		signupEnabled,
+		appUrl: options.baseURL,
+		requireTwoFactor,
+		social: options.social ?? {},
+	});
+
+	const adapterDb = (() => {
+		// The drizzle adapter needs the database itself; a getter is resolved on first use.
+		if (typeof options.db !== "function") return options.db;
+		const get = options.db;
+		return new Proxy({} as ReturnType<typeof get>, {
+			get: (_target, key) => {
+				const db = get() as unknown as Record<PropertyKey, unknown>;
+				const value = db[key];
+				return typeof value === "function"
+					? (value as (...a: unknown[]) => unknown).bind(db)
+					: value;
+			},
+		});
+	})();
+
+	const auth = betterAuth({
+		database: drizzleAdapter(adapterDb, {
+			provider: "pg",
+			schema: {
+				user: tables.user,
+				session: tables.session,
+				account: tables.account,
+				verification: tables.verification,
+				rateLimit: tables.rateLimit,
+				twoFactor: tables.twoFactor,
+			},
+		}),
+		secret: options.secret,
+		baseURL: options.baseURL,
+		// The base URL's own origin is always trusted; these add the mobile app and the app's own.
+		trustedOrigins: [...(mobile?.trustedOrigins ?? []), ...(options.trustedOrigins ?? [])],
+		user: {
+			additionalFields: USER_ADDITIONAL_FIELDS,
+		},
+		emailAndPassword: {
+			enabled: true,
+			minPasswordLength: MIN_PASSWORD_LENGTH,
+			maxPasswordLength: MAX_PASSWORD_LENGTH,
+			requireEmailVerification: options.requireEmailVerification ?? true,
+			resetPasswordTokenExpiresIn: linkExpirySeconds,
+			// A reset ends every session of the account (./hardening.ts).
+			...PASSWORD_RESET_POLICY,
+			sendResetPassword: async ({ user, url }) => {
+				await options.sendEmail({
+					kind: "reset-password",
+					to: user.email,
+					subject: "Reset your password",
+					text: `Reset your password by opening this link:\n\n${url}\n\nThis link expires in ${linkExpiryLabel}. If you didn't request this, you can ignore this email.`,
+					url,
+				});
+			},
+		},
+		emailVerification: {
+			sendOnSignUp: true,
+			// Re-send a fresh link whenever an unverified user tries to sign in, so a lost or
+			// expired first email self-heals: they just attempt sign-in again. With
+			// `requireEmailVerification` the sign-in is rejected with EMAIL_NOT_VERIFIED and a
+			// new link goes out.
+			sendOnSignIn: true,
+			autoSignInAfterVerification: true,
+			expiresIn: linkExpirySeconds,
+			sendVerificationEmail: async ({ user, url }) => {
+				await options.sendEmail({
+					kind: "verify-email",
+					to: user.email,
+					subject: "Verify your email",
+					text: `Confirm your email address by opening this link:\n\n${url}\n\nThis link expires in ${linkExpiryLabel}.`,
+					url,
+				});
+			},
+		},
+		// Sign-up switch, invitations, social sign-up consent, account linking and database
+		// rate limits: ./hardening.ts (typescript-template#161).
+		socialProviders: hardening.socialProviders,
+		account: hardening.account,
+		databaseHooks: hardening.databaseHooks,
+		rateLimit: hardening.rateLimit,
+		...(options.advanced ? { advanced: options.advanced } : {}),
+		hooks: {
+			before: createAuthMiddleware(async (ctx) => {
+				const refusal = passwordPolicyRefusal(ctx.path, ctx.body);
+				if (refusal) throw new APIError("BAD_REQUEST", { message: refusal });
+				// The Terms consent and the sign-up switch are checked by the gates in
+				// hardening.ts, for the email form and for social sign-ups alike.
+			}),
+		},
+		plugins: [
+			...hardening.plugins,
+			// Settings, Security, Delete account (ADR-0031): the app's data first, then every auth row.
+			accountDeletion({
+				deleteAccountData: async (account) => {
+					await options.deleteAccountData?.(account);
+					await purgeAuthRows(resolveDatabase(options.db), account, tables as PurgeTables);
+				},
+			}),
+			...(mobile?.plugins ?? []),
+			...((options.plugins ?? []) as P),
+			// nextCookies() makes Set-Cookie headers from server actions stick (App Router). It
+			// must stay the last plugin.
+			...(options.nextCookies === false ? [] : [nextCookiesPlugin()]),
+		],
+	});
+
+	recordAuthPolicy(auth, { requireTwoFactor, signupEnabled });
+	return auth;
+}
+
+export type Auth = ReturnType<typeof createAuth>;

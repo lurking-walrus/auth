@@ -1,0 +1,149 @@
+name: Release
+
+# Publishes @kornorg/auth to npm when a merge to main carries a new version, using npm
+# Trusted Publishing (OIDC): no long-lived NPM_TOKEN. Copied from @kornorg/design-system's
+# release.yml, which has published that package this way since v0.3.0.
+#
+# The trigger is the MERGE, not a hand-cut GitHub Release: whenever main moves, this
+# compares package.json's version against what is already on npm and publishes only if it
+# is new. The tag and the GitHub Release are then created FROM the publish, rather than
+# being the thing that causes it.
+#
+# The version lives in package.json and is bumped by hand in the PR, because the `main`
+# ruleset requires a pull request for every change, so this workflow can't push a bump
+# commit back. Keeping the bump an explicit line in the PR keeps package.json the source of
+# truth and the release decision reviewable; version-guard.yml stops it being forgotten.
+#
+# Dependabot merges are safe: they never change the version, so the check below finds it
+# already published and the job stops before building or touching npm.
+#
+# The GitHub Release's notes are CHANGELOG.md's section for this version, written for the
+# app developer who reads them before merging the Dependabot PR that brings it in.
+# version-guard.yml requires that section on any PR that bumps the version.
+#
+# One-time setup on npmjs.com (package, Settings, Publishing access, Trusted Publisher), for
+# @kornorg/auth:
+#   Publisher:         GitHub Actions
+#   Organization/user: lurking-walrus
+#   Repository:        auth
+#   Workflow filename: release.yml   (filename only, not a path)
+#   Environment:       (leave blank)
+# The very first version of a new package may need to exist before a Trusted Publisher can
+# be attached to it; that first publish is the owner's step.
+#
+# The publish step uses the npm CLI (not pnpm) because npm has first-class OIDC support.
+# pnpm still builds the package through the `prepack` script. Provenance is requested
+# explicitly with --provenance (design-system v0.3.0 published without an attestation until
+# the flag was added). Requires npm >= 11.5.1.
+on:
+  push:
+    branches: [main]
+  # Manual re-run, for recovering a merge whose publish failed partway.
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build & publish to npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag and GitHub Release after publishing
+      id-token: write # required for npm trusted publishing (OIDC)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # full history, so a manual recovery run can still tag correctly
+
+      # Decide whether this merge is a release BEFORE building or touching npm.
+      # `npm view <pkg>@<version> version` exits non-zero (E404) when the version does not
+      # exist: that is the publishable case.
+      - name: Check whether this version is already on npm
+        id: check
+        run: |
+          set -euo pipefail
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$NAME@$VERSION is already on npm, nothing to release."
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$NAME@$VERSION is new, releasing."
+          fi
+
+      - name: Install pnpm
+        if: steps.check.outputs.published == 'false'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        if: steps.check.outputs.published == 'false'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+          # Avoid cached credentials on release builds (npm trusted-publishing guidance)
+          package-manager-cache: false
+
+      - name: Ensure npm supports trusted publishing (>= 11.5.1)
+        if: steps.check.outputs.published == 'false'
+        run: npm install -g npm@latest
+
+      - name: Install dependencies
+        if: steps.check.outputs.published == 'false'
+        run: pnpm install --frozen-lockfile
+
+      # The same gate as CI, on the exact commit being published: a release never ships code
+      # whose own tests fail.
+      - name: Test
+        if: steps.check.outputs.published == 'false'
+        run: pnpm test
+
+      # npm publish runs the `prepack` script (pnpm build) and authenticates via OIDC, no
+      # NPM_TOKEN. --provenance attaches a build attestation.
+      - name: Publish to npm
+        if: steps.check.outputs.published == 'false'
+        run: npm publish --provenance
+
+      # Extract just this version's section (up to the next "## [" heading) so the release
+      # notes are the human-written summary, not a merged-PR list.
+      - name: Extract changelog section for this version
+        if: steps.check.outputs.published == 'false'
+        id: changelog
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          awk -v ver="$VERSION" '
+            /^## \[/ {
+              if (capturing) exit
+              if ($0 ~ "^## \\[" ver "\\]") { capturing = 1; next }
+            }
+            capturing { print }
+          ' CHANGELOG.md > "$NOTES_FILE"
+
+          if [ ! -s "$NOTES_FILE" ]; then
+            echo "::error::CHANGELOG.md has no '## [$VERSION]' section; version-guard.yml should have caught this on the PR."
+            exit 1
+          fi
+
+          echo "path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+
+      # Only after npm accepts the package, so a failed publish never leaves a tag behind
+      # claiming a release that does not exist.
+      - name: Tag and create the GitHub Release
+        if: steps.check.outputs.published == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.check.outputs.version }}
+          NOTES_FILE: ${{ steps.changelog.outputs.path }}
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes-file "$NOTES_FILE"

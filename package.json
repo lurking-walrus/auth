@@ -1,0 +1,114 @@
+{
+  "name": "@kornorg/auth",
+  "version": "0.1.0",
+  "description": "Sign-in and permissions for Lurking Walrus Next.js apps: better-auth with closed sign-up, invitations, Terms consent, two-factor, ownership, roles and account deletion.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lurking-walrus/auth.git"
+  },
+  "homepage": "https://github.com/lurking-walrus/auth#readme",
+  "bugs": {
+    "url": "https://github.com/lurking-walrus/auth/issues"
+  },
+  "keywords": [
+    "auth",
+    "better-auth",
+    "drizzle",
+    "nextjs",
+    "two-factor"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "packageManager": "pnpm@10.34.4+sha512.8768be55200ae3f2226b6527fcca2687e14bc4e5f12d7721a0f25da3df47915177058648db4177baf348120fa0ba2752d8d8d93f6beaf1fe64ae18da8de961af",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.mjs"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "import": "./dist/schema.mjs"
+    },
+    "./next": {
+      "types": "./dist/next.d.ts",
+      "import": "./dist/next.mjs"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown && node scripts/postbuild.mjs",
+    "prepack": "pnpm run build",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "lint": "biome lint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "peerDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "better-auth": "^1.7.29",
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.4",
+    "next": "^16.4.6",
+    "next-safe-action": "^8.7.4",
+    "react": "^19.3.1",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  },
+  "peerDependenciesMeta": {
+    "@electric-sql/pglite": {
+      "optional": true
+    },
+    "drizzle-kit": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@electric-sql/pglite": "0.6.1",
+    "@types/node": "^26",
+    "@types/react": "^19",
+    "better-auth": "^1.7.29",
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.4",
+    "next": "16.4.6",
+    "next-safe-action": "^8.7.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsdown": "^0.23.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  },
+  "pnpm": {
+    "overrides": {
+      "esbuild": "0.28.1",
+      "vite": "8.1.7",
+      "postcss": "8.5.26"
+    }
+  }
+}
