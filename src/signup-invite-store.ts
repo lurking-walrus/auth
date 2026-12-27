@@ -8,24 +8,25 @@ import {
 	normalizeInviteCode,
 } from "./signup-invite";
 
-const live = (now: Date) =>
-	and(isNull(signupInvite.usedAt), isNull(signupInvite.revokedAt), gt(signupInvite.expiresAt, now));
+const live = (table: typeof signupInvite, now: Date) =>
+	and(isNull(table.usedAt), isNull(table.revokedAt), gt(table.expiresAt, now));
 
 /** What the sign-up hooks use. `redeem` is one atomic UPDATE, so one caller wins. */
-export function createDatabaseInviteStore(database: DatabaseSource): InviteStore {
+export function createDatabaseInviteStore(
+	database: DatabaseSource,
+	table: typeof signupInvite = signupInvite,
+): InviteStore {
 	const get = () => resolveDatabase(database);
 	return {
 		async isRedeemable(codeHash, email) {
 			const rows = await get()
-				.select({ id: signupInvite.id })
-				.from(signupInvite)
+				.select({ id: table.id })
+				.from(table)
 				.where(
 					and(
-						eq(signupInvite.codeHash, codeHash),
-						live(new Date()),
-						email === undefined
-							? undefined
-							: or(isNull(signupInvite.email), eq(signupInvite.email, email)),
+						eq(table.codeHash, codeHash),
+						live(table, new Date()),
+						email === undefined ? undefined : or(isNull(table.email), eq(table.email, email)),
 					),
 				)
 				.limit(1);
@@ -34,16 +35,16 @@ export function createDatabaseInviteStore(database: DatabaseSource): InviteStore
 		async redeem(codeHash, email) {
 			const now = new Date();
 			const rows = await get()
-				.update(signupInvite)
+				.update(table)
 				.set({ usedAt: now, usedEmail: email })
 				.where(
 					and(
-						eq(signupInvite.codeHash, codeHash),
-						live(now),
-						or(isNull(signupInvite.email), eq(signupInvite.email, email)),
+						eq(table.codeHash, codeHash),
+						live(table, now),
+						or(isNull(table.email), eq(table.email, email)),
 					),
 				)
-				.returning({ id: signupInvite.id });
+				.returning({ id: table.id });
 			return rows.length === 1;
 		},
 	};

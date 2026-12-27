@@ -53,6 +53,31 @@ function walk(dir: string): string[] {
 	});
 }
 
+/** The names a module exports through `export { a, b as c }` lists. */
+function listedExports(source: string): string[] {
+	return [...source.matchAll(/export\s*\{([^}]*)\}/g)].flatMap((m) =>
+		(m[1] ?? "")
+			.split(",")
+			.map((part) => part.trim())
+			.filter((part) => part && !part.startsWith("type "))
+			.map((part) => part.split(/\s+as\s+/).at(-1) ?? part),
+	);
+}
+
+/** `export * from` hides names from discovery, so it must not pass unnoticed. */
+function refuseStarExports(file: string, source: string): void {
+	if (/^\s*export\s+\*\s+from\b/m.test(source)) {
+		throw new Error(
+			`${file}: name each export instead of \`export * from\`, so it can be checked.`,
+		);
+	}
+}
+
+/** Drops the comments a file may open with, so a directive after them is still first. */
+function withoutLeadingComments(source: string): string {
+	return source.replace(/^(?:\s+|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/, "");
+}
+
 /** "METHOD /path" for every exported handler of every route.ts under `appDir`, route groups dropped. */
 export function discoverRoutes(appDir: string): Map<string, string> {
 	const found = new Map<string, string>();
@@ -60,13 +85,17 @@ export function discoverRoutes(appDir: string): Map<string, string> {
 		const segments = relative(appDir, file).split(sep).slice(0, -1);
 		const path = `/${segments.filter((s) => !/^\(.*\)$/.test(s)).join("/")}`;
 		const source = readFileSync(file, "utf8");
-		// `export const GET =`, `export async function GET`, or `export const { GET, POST } =`.
+		refuseStarExports(file, source);
+		const listed = listedExports(source);
+		// `export const GET =`, `export async function GET`, `export const { GET, POST } =`, or
+		// `export { handler as GET }`.
 		const destructured = [...source.matchAll(/export\s+const\s*\{([^}]*)\}\s*=/g)].flatMap((m) =>
 			(m[1] ?? "").split(",").map((name) => name.trim()),
 		);
 		for (const method of HTTP_METHODS) {
 			const exported =
 				destructured.includes(method) ||
+				listed.includes(method) ||
 				new RegExp(String.raw`export\s+(?:const|(?:async\s+)?function)\s+${method}\b`).test(source);
 			if (exported) found.set(`${method} ${path}`, file);
 		}
@@ -80,9 +109,13 @@ export function discoverActions(srcDir: string, root: string): Map<string, strin
 	const files = walk(srcDir).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
 	for (const file of files) {
 		const source = readFileSync(file, "utf8");
-		if (!/^\s*["']use server["'];?/.test(source)) continue;
-		for (const m of source.matchAll(/export\s+(?:const|(?:async\s+)?function)\s+(\w+)/g)) {
-			found.set(`${relative(root, file).split(sep).join("/")}#${m[1]}`, file);
+		if (!/^["']use server["'];?/.test(withoutLeadingComments(source))) continue;
+		refuseStarExports(file, source);
+		const declared = [...source.matchAll(/export\s+(?:const|(?:async\s+)?function)\s+(\w+)/g)].map(
+			(m) => m[1] ?? "",
+		);
+		for (const name of [...declared, ...listedExports(source)]) {
+			found.set(`${relative(root, file).split(sep).join("/")}#${name}`, file);
 		}
 	}
 	return found;
@@ -208,6 +241,10 @@ export function defineTenantIsolationSuite<H extends IsolationHarness>(
 		it("finds the routes and actions it should (the discovery itself works)", () => {
 			for (const key of options.expectRoutes ?? []) expect(routes.has(key), key).toBe(true);
 			for (const key of options.expectActions ?? []) expect(actions.has(key), key).toBe(true);
+		});
+
+		it("has tables to compare (with none, a changed row would pass)", () => {
+			expect(options.tables.length).toBeGreaterThan(0);
 		});
 	});
 

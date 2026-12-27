@@ -79,7 +79,7 @@ export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	 * any other error stops it with a generic message. Nothing is deleted when it throws.
 	 */
 	deleteAccountData?: (account: DeletedAccount) => Promise<void>;
-	/** Origins trusted on top of `baseURL`'s own. */
+	/** Origins trusted on top of `baseURL`'s own. Exact origins; a bare "*" is refused. */
 	trustedOrigins?: string[];
 	/** An Expo app on the same backend (the template's ADR-0026). */
 	mobile?: MobileOptions;
@@ -94,7 +94,10 @@ export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	linkExpirySeconds?: number;
 	/** Add better-auth's `nextCookies()` (last, as it must be). Default true. */
 	nextCookies?: boolean;
-	/** Passed through to better-auth (cookie prefix, secure cookies, IP headers). */
+	/**
+	 * Passed through to better-auth (cookie prefix, secure cookies, IP headers). The flags that
+	 * turn off its CSRF and origin checks or its client-address tracking are refused.
+	 */
 	advanced?: BetterAuthOptions["advanced"];
 };
 
@@ -126,12 +129,34 @@ export function passwordPolicyRefusal(path: string | undefined, body: unknown): 
 	return typeof pw === "string" ? passwordError(pw) : null;
 }
 
+/**
+ * Why these options would switch off a protection the package promises, or null. better-auth
+ * accepts them silently: without the origin checks there is no CSRF protection, and without
+ * client addresses its rate limiter does nothing.
+ */
+export function weakeningOption(
+	options: Pick<CreateAuthOptions, "advanced" | "trustedOrigins">,
+): string | null {
+	const { advanced, trustedOrigins } = options;
+	if (advanced?.disableCSRFCheck) return "`advanced.disableCSRFCheck` turns off CSRF protection";
+	if (advanced?.disableOriginCheck) return "`advanced.disableOriginCheck` turns off origin checks";
+	if (advanced?.ipAddress?.disableIpTracking) {
+		return "`advanced.ipAddress.disableIpTracking` turns off rate limits";
+	}
+	if (trustedOrigins?.some((origin) => /^(\w+:\/\/)?\*+$/.test(origin.trim()))) {
+		return "`trustedOrigins` can't trust every origin";
+	}
+	return null;
+}
+
 export { type AuthPolicy, authPolicyOf } from "./policy";
 
 export function createAuth<const P extends BetterAuthPlugin[] = []>(options: CreateAuthOptions<P>) {
 	if (!options.secret) throw new Error("createAuth: `secret` is required.");
 	if (!options.baseURL) throw new Error("createAuth: `baseURL` is required.");
 	if (!options.legalVersion) throw new Error("createAuth: `legalVersion` is required.");
+	const weakening = weakeningOption(options);
+	if (weakening) throw new Error(`createAuth: ${weakening}, so it is refused.`);
 
 	const requireTwoFactor = options.requireTwoFactor ?? true;
 	const signupEnabled = options.signupEnabled ?? false;
@@ -151,6 +176,7 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 		appUrl: options.baseURL,
 		requireTwoFactor,
 		social: options.social ?? {},
+		tables,
 	});
 
 	const adapterDb = (() => {

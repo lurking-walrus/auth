@@ -34,7 +34,8 @@ What every app gets, with nothing to turn on:
 
 ```bash
 pnpm add --save-exact @kornorg/auth
-pnpm add better-auth drizzle-orm next next-safe-action react zod   # peers, if not already there
+pnpm add better-auth drizzle-orm zod     # peers, if not already there
+pnpm add next next-safe-action react     # peers of @kornorg/auth/next only
 pnpm add -D vitest @electric-sql/pglite drizzle-kit                # for the test kit
 ```
 
@@ -148,7 +149,8 @@ The package reads no environment variables: everything comes in as an option.
 | `nextCookies` | `true` | Add better-auth's `nextCookies()` last |
 | `advanced` | none | Passed to better-auth (cookie prefix, IP headers) |
 
-None of the hardening can be switched off through these options. `plugins` is for adding
+`createAuth()` throws on the better-auth options that would switch off its CSRF and origin
+checks or its rate limits. `plugins` is for adding
 checks; never use a plugin to undo one of the package's (the test kit would catch most).
 
 ### 3. The route handler

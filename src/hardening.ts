@@ -20,6 +20,7 @@ import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { getOAuthState } from "better-auth/api";
 import type { DatabaseSource } from "./database";
 import { AUTH_RATE_RULES } from "./rate-rules";
+import type { signupInvite, user } from "./schema";
 import { publicSignupOpen } from "./signup";
 import { admitSignup, emailSignUpGate, redeemInviteOnCreate } from "./signup-invite";
 import { createDatabaseInviteStore } from "./signup-invite-store";
@@ -86,12 +87,15 @@ export function hardenedAuthOptions(options: {
 	/** The app's own URL; its host is the label an authenticator app shows. */
 	appUrl: string | undefined;
 	requireTwoFactor: boolean;
+	/** The app's own copies of the tables, when it has them. */
+	tables?: { user?: typeof user; signupInvite?: typeof signupInvite };
 }) {
 	const isPublicSignupOpen = publicSignupOpen({
 		enabled: options.signupEnabled,
 		database: options.database,
+		userTable: options.tables?.user,
 	});
-	const store = createDatabaseInviteStore(options.database);
+	const store = createDatabaseInviteStore(options.database, options.tables?.signupInvite);
 	const admit = admitSignup({ isPublicSignupOpen, store });
 	const redeem = redeemInviteOnCreate({
 		isPublicSignupOpen,
