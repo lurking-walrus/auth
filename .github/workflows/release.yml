@@ -38,7 +38,11 @@ name: Release
 on:
   push:
     branches: [main]
-  # Manual re-run, for recovering a merge whose publish failed partway.
+  # Safe to run at any time: every run finishes whatever an earlier one left undone, so a
+  # version on npm without a GitHub Release is checked and gets one. Daily, so nobody has to
+  # notice a run that failed partway.
+  schedule:
+    - cron: "23 7 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -48,6 +52,7 @@ concurrency:
 jobs:
   publish:
     name: Build & publish to npm
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the tag and GitHub Release after publishing
@@ -55,32 +60,52 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0 # full history, so a manual recovery run can still tag correctly
+          fetch-depth: 0 # to find the commit a missing Release should point at
+          persist-credentials: false
 
-      # Decide whether this merge is a release BEFORE building or touching npm.
-      # `npm view <pkg>@<version> version` exits non-zero (E404) when the version does not
-      # exist: that is the publishable case.
-      - name: Check whether this version is already on npm
+      # Decide what is left to do BEFORE building or touching npm. Only npm's own "no such
+      # version" (E404) means "publish": a registry outage must fail the run, not look new.
+      - name: Check what is already released
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::$NAME@$VERSION is already on npm, nothing to release."
+          if npm view "$NAME@$VERSION" version >/dev/null 2>"$RUNNER_TEMP/npm.err"; then
+            PUBLISHED=true
+          elif grep -q E404 "$RUNNER_TEMP/npm.err"; then
+            PUBLISHED=false
           else
-            echo "published=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$NAME@$VERSION is new, releasing."
+            cat "$RUNNER_TEMP/npm.err"
+            echo "::error::Could not ask npm about $NAME@$VERSION."
+            exit 1
           fi
+          # `gh api`, to tell "none" (404) from a failed request.
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" >/dev/null 2>"$RUNNER_TEMP/gh.err"; then
+            RELEASED=true
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/gh.err"; then
+            RELEASED=false
+          else
+            cat "$RUNNER_TEMP/gh.err"
+            echo "::error::Could not ask GitHub about the v$VERSION Release."
+            exit 1
+          fi
+          {
+            echo "name=$NAME"
+            echo "version=$VERSION"
+            echo "published=$PUBLISHED"
+            echo "released=$RELEASED"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice::$NAME@$VERSION: on npm $PUBLISHED, GitHub Release $RELEASED."
 
       - name: Install pnpm
         if: steps.check.outputs.published == 'false'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        if: steps.check.outputs.published == 'false'
+        if: steps.check.outputs.released == 'false'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
@@ -89,8 +114,8 @@ jobs:
           package-manager-cache: false
 
       - name: Ensure npm supports trusted publishing (>= 11.5.1)
-        if: steps.check.outputs.published == 'false'
-        run: npm install -g npm@latest
+        if: steps.check.outputs.released == 'false'
+        run: npm install -g npm@11.21.3 # pinned: this job can publish
 
       - name: Install dependencies
         if: steps.check.outputs.published == 'false'
@@ -102,16 +127,11 @@ jobs:
         if: steps.check.outputs.published == 'false'
         run: pnpm test
 
-      # npm publish runs the `prepack` script (pnpm build) and authenticates via OIDC, no
-      # NPM_TOKEN. --provenance attaches a build attestation.
-      - name: Publish to npm
-        if: steps.check.outputs.published == 'false'
-        run: npm publish --provenance
-
       # Extract just this version's section (up to the next "## [" heading) so the release
-      # notes are the human-written summary, not a merged-PR list.
+      # notes are the human-written summary, not a merged-PR list. Before publishing, because a
+      # version on npm can't be taken back to add them.
       - name: Extract changelog section for this version
-        if: steps.check.outputs.published == 'false'
+        if: steps.check.outputs.released == 'false'
         id: changelog
         env:
           VERSION: ${{ steps.check.outputs.version }}
@@ -133,17 +153,34 @@ jobs:
 
           echo "path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
 
-      # Only after npm accepts the package, so a failed publish never leaves a tag behind
-      # claiming a release that does not exist.
-      - name: Tag and create the GitHub Release
+      # npm publish runs the `prepack` script (pnpm build) and authenticates via OIDC, no
+      # NPM_TOKEN. --provenance attaches a build attestation.
+      - name: Publish to npm
         if: steps.check.outputs.published == 'false'
+        run: npm publish --provenance
+
+      # What an app will get: the version installs from the registry, its signature and
+      # provenance verify, and it loads. Retries while npm catches up.
+      - name: Verify the published version
+        if: steps.check.outputs.released == 'false'
+        env:
+          NAME: ${{ steps.check.outputs.name }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: node scripts/verify-published.mjs "$NAME" "$VERSION"
+
+      # Only after npm accepts the package, so a failed publish never leaves a tag behind
+      # claiming a release that does not exist. The tag goes on the commit that set the version,
+      # which on a later run may be older than the one this run is on.
+      - name: Tag and create the GitHub Release
+        if: steps.check.outputs.released == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.check.outputs.version }}
           NOTES_FILE: ${{ steps.changelog.outputs.path }}
         run: |
           set -euo pipefail
+          COMMIT=$(git log --format=%H -S"\"version\": \"$VERSION\"" -- package.json | tail -n 1)
           gh release create "v$VERSION" \
-            --target "$GITHUB_SHA" \
+            --target "${COMMIT:-$GITHUB_SHA}" \
             --title "v$VERSION" \
             --notes-file "$NOTES_FILE"

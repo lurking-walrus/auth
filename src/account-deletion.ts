@@ -100,6 +100,18 @@ export function hashedAccountId(userId: string): string {
 	return createHash("sha256").update(userId).digest("hex").slice(0, 16);
 }
 
+/**
+ * What a log line may say about a failure: the kind of error and its code, never its message.
+ * A database error's message carries the query's parameters, the person's email among them.
+ */
+export function errorLabel(err: unknown): string {
+	if (err instanceof AccountDeletionBlockedError) return `${err.name}: ${err.message}`;
+	if (!(err instanceof Error)) return "unknown error";
+	const code =
+		(err.cause as { code?: unknown } | undefined)?.code ?? (err as { code?: unknown }).code;
+	return typeof code === "string" && /^\w{1,40}$/.test(code) ? `${err.name} (${code})` : err.name;
+}
+
 const bodySchema = z.object({
 	confirm: z.string().max(64),
 	password: z.string().max(1024).optional(),
@@ -199,7 +211,7 @@ export function accountDeletion(options: AccountDeletionOptions = {}): BetterAut
 						await options.deleteAccountData?.({ id: user.id, email: user.email });
 					} catch (err) {
 						ctx.context.logger.error(
-							`account deletion failed (${hashedAccountId(user.id)}): ${(err as Error).message}`,
+							`account deletion failed (${hashedAccountId(user.id)}): ${errorLabel(err)}`,
 						);
 						throw new APIError("SERVICE_UNAVAILABLE", {
 							message:

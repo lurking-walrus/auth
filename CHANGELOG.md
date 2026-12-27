@@ -6,6 +6,31 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.1.1]
+
+No table changes, so no migration. Two things can turn an app's CI red, both on purpose: an
+option that switches off a protection now throws, and the tenant-isolation suite finds routes
+and actions it used to miss.
+
+### Fixed
+
+- `drizzle-kit` and other CommonJS loaders can read the package: every entry point has a
+  `default` export condition next to `import`. Drop any `NODE_OPTIONS=--conditions=import`.
+- `next`, `react` and `next-safe-action` are optional peers (only `./next` needs them), and
+  `vitest` 4 is accepted as well as 5.
+- An app that passes its own `schema` tables gets them used by the sign-up switch and the
+  invitations too, not only by better-auth.
+- A failed account deletion logs the kind of error and its code, not the message, which for a
+  database error lists the query's values.
+- `defineTenantIsolationSuite` fails when it is given no tables to compare.
+- `discoverRoutes` and `discoverActions` find `export { handler as GET }` lists and a
+  `"use server"` that follows a comment, and refuse `export * from`, which hides names.
+
+### Changed
+
+- `createAuth()` throws on `advanced.disableCSRFCheck`, `advanced.disableOriginCheck`,
+  `advanced.ipAddress.disableIpTracking` and a `trustedOrigins` entry that matches every origin.
+
 ## [0.1.0]
 
 The first release: the sign-in and permission code of `typescript-template` (its ADR-0012,
