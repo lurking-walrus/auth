@@ -6,7 +6,9 @@
  * Needs `vitest` and `@electric-sql/pglite` (plus `drizzle-kit` when tables come from the
  * schema rather than migrations) in the app's devDependencies. Never import it from app code.
  */
+export type { AuthPolicy } from "./policy";
 export {
+	type AccountPurgeDeletion,
 	type AccountPurgeLists,
 	accountPurgeCoverage,
 	defineAccountPurgeSuite,

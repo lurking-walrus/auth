@@ -26,6 +26,18 @@ describe("discovery", () => {
 		expect([...discoverActions(join(root, "lib"), root).keys()]).toEqual(["lib/a.ts#save"]);
 	});
 
+	it("refuses a server action declared inside a file", () => {
+		const broken = join(import.meta.dirname, "..", "test-fixtures", "broken", "inline-action");
+		expect(() => discoverActions(broken, broken)).toThrow('inline "use server"');
+		put("lib/one-line.ts", "export const f = async () => { 'use server'; };\n");
+		expect(() => discoverActions(join(root, "lib"), root)).toThrow('inline "use server"');
+	});
+
+	it("ignores the words in a comment or a string", () => {
+		put("lib/b.ts", '// "use server" goes first.\nexport const hint = "use server";\n');
+		expect(discoverActions(join(root, "lib"), root).size).toBe(0);
+	});
+
 	it("refuses export *, which hides names", () => {
 		put("app/api/y/route.ts", 'export * from "../x/route";\n');
 		expect(() => discoverRoutes(join(root, "app"))).toThrow("export *");
