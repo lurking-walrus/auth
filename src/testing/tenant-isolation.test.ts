@@ -38,11 +38,12 @@ const routeSpecs: Record<string, IsolationSpec<Harness>> = {
 	"GET /api/health": { public: "A health check that reads nothing about anyone." },
 	"GET /api/hello": { public: "A greeting that is the same for everyone who asks." },
 	"POST /api/hello": { public: "A greeting that is the same for everyone who asks." },
+	// Handing back the unread Response works: the kit reads its body.
 	"GET /api/notes": {
 		check: async () => {
 			const response = await callRoute(routes, "GET /api/notes", {}, { baseURL: BASE });
 			expect(response.status).toBe(200);
-			return response.text();
+			return response;
 		},
 	},
 	"DELETE /api/notes/[id]": {
@@ -67,8 +68,8 @@ const actionSpecs: Record<string, IsolationSpec<Harness>> = {
 				title: "pwned",
 			});
 			expect(result.serverError).toBe("Note not found");
-			return result;
 		},
+		noOutput: "This fixture drops the answer to show a spec may say why.",
 	},
 };
 

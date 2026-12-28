@@ -11,13 +11,20 @@
  *   });
  *
  * `build` must apply every override: they turn the switches each check needs (sign-up open
- * or closed, two-factor required or not) and capture the emails.
+ * or closed, two-factor required or not) and capture the emails. It returns the better-auth
+ * instance itself, not a wrapper around its handler.
+ *
+ * Because the overrides replace the app's own switches, they say nothing about what the app
+ * runs with. Pass `app` to check that: the real auth object and the policy it is meant to have.
+ *
+ *     app: { auth, policy: { signupEnabled: false, requireTwoFactor: true } },
  */
 import { eq } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import type { AuthEmail } from "../create-auth";
 import type { DatabaseSource } from "../database";
+import { type AuthPolicy, authPolicyOf } from "../policy";
 import * as schema from "../schema";
 import { createInvite } from "../signup-invite-store";
 import { type AuthHandler, authPost, CookieJar, secretOfTotpUri, totp } from "./http";
@@ -40,7 +47,31 @@ export type AuthFlowSuiteOptions = {
 	password?: string;
 	/** Where better-auth is mounted. Default "/api/auth". */
 	basePath?: string;
+	/**
+	 * The app's real auth object, built without any override, and the policy it is meant to
+	 * have. Fails when `createAuth()` built it differently, or didn't build it.
+	 */
+	app?: { auth: unknown; policy: AuthPolicy };
 };
+
+/** What the suite reads of better-auth's context, to have it check origins under test. */
+type OriginContext = {
+	baseURL: string;
+	skipOriginCheck: boolean | string[];
+	options: { advanced?: { disableOriginCheck?: unknown } };
+};
+
+/**
+ * better-auth skips its origin and CSRF checks under a test runner unless the options say
+ * otherwise. This puts an instance that left them unset back to what it does in production,
+ * and returns the origin it was built for.
+ */
+async function checkOriginsAsInProduction(auth: AuthHandler): Promise<string | undefined> {
+	const context = await (auth as { $context?: Promise<OriginContext> }).$context;
+	if (!context) return undefined;
+	if (context.options.advanced?.disableOriginCheck === undefined) context.skipOriginCheck = false;
+	return context.baseURL ? new URL(context.baseURL).origin : undefined;
+}
 
 export function defineAuthFlowSuite(options: AuthFlowSuiteOptions): void {
 	const PASSWORD = options.password ?? "correct horse battery staple 9";
@@ -145,6 +176,32 @@ export function defineAuthFlowSuite(options: AuthFlowSuiteOptions): void {
 			const weak = await ctx.post("/reset-password", { token, newPassword: "iloveyou1234" });
 			expect(weak.status).toBe(400);
 		});
+
+		it("refuses a request from another origin, even with a valid session cookie", async () => {
+			const ctx = await setup({ signupEnabled: true });
+			const ownOrigin = (await checkOriginsAsInProduction(ctx.auth)) ?? new URL(baseURL).origin;
+			const jar = new CookieJar();
+			expect((await ctx.signUp("a@example.com", {}, jar)).status).toBe(200);
+			const rename = (name: string, origin: string) =>
+				ctx.post("/update-user", { name }, jar, { headers: { origin } });
+			for (const origin of ["https://elsewhere.invalid", "http://elsewhere.invalid"]) {
+				expect((await rename("Forged", origin)).status, `accepted a request from ${origin}`).toBe(
+					403,
+				);
+			}
+			expect((await ctx.db.select().from(schema.user)).map((u) => u.name)).toEqual(["Someone"]);
+			// The same request from the app's own origin works, so the refusals were about origin.
+			expect((await rename("Renamed", ownOrigin)).status).toBe(200);
+		});
+
+		const { app } = options;
+		if (app) {
+			it("the app's real auth object has the policy it is meant to have", () => {
+				expect(authPolicyOf(app.auth), "null means createAuth() didn't build this object").toEqual(
+					app.policy,
+				);
+			});
+		}
 
 		it("never lets anyone set their own role", async () => {
 			const ctx = await setup({ signupEnabled: true });

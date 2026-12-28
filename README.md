@@ -218,22 +218,27 @@ Three suites, each a function that registers Vitest tests in the app's own run. 
 import { createAuth } from "@kornorg/auth";
 import { createTestDb, defineAuthFlowSuite } from "@kornorg/auth/testing";
 import * as schema from "@/db/schema";
+import { auth } from "@/lib/auth"; // vi.mock what it imports (database, env) as needed
 import { authOptions } from "@/lib/auth-options"; // the options src/lib/auth.ts passes
 
 defineAuthFlowSuite({
 	createDb: () => createTestDb({ schema, migrationsFolder: "drizzle" }),
 	build: (overrides) => createAuth({ ...authOptions(), nextCookies: false, ...overrides }),
+	// The object the app really runs (src/lib/auth.ts), and what it is meant to allow.
+	app: { auth, policy: { signupEnabled: false, requireTwoFactor: true } },
 	legalVersion: LEGAL_VERSION,
 	baseURL: "http://localhost:3000",
 });
 ```
 
 It signs up, invites, resets, enrols two-factor, deletes an account and tries to make itself
-an admin, against the app's real migrations and options. `build` must apply every override.
+an admin, against the app's real migrations and options, and checks that a request from
+another origin is refused. `build` must apply every override. Because the overrides replace the
+app's own switches, `app` is what checks the policy the app actually runs with.
 
 ```ts
 // src/__tests__/account-purge.test.ts
-import { defineAccountPurgeSuite } from "@kornorg/auth/testing";
+import { createTestDb, defineAccountPurgeSuite } from "@kornorg/auth/testing";
 import * as schema from "@/db/schema";
 
 defineAccountPurgeSuite({
@@ -241,11 +246,22 @@ defineAccountPurgeSuite({
 	explicitlyPurged: {
 		support_request: "Messages from signed-out visitors carry an email, not a user id.",
 	},
+	// Deletes a seeded account for real: the lists alone can't show the app deletes anything.
+	deletion: {
+		createDb: () => createTestDb({ schema, migrationsFolder: "drizzle" }),
+		seed: async (db, account) => {
+			await db.insert(schema.supportRequest).values({ email: account.email, message: "Help" });
+		},
+		// What createAuth() gets; vi.mock its database to the one createDb made.
+		deleteAccountData,
+	},
 });
 ```
 
 It fails when a table neither cascades from `user` nor is named with a reason, so a new table
-can't quietly survive an account deletion.
+can't quietly survive an account deletion. With `deletion` it
+also fails when a table still names the account afterwards, or `seed` added nothing to a table
+listed as purged.
 
 ```ts
 // src/__tests__/tenant-isolation.test.ts
@@ -277,8 +293,9 @@ defineTenantIsolationSuite({
 
 Every route and server action needs a spec: `{ public: "why" }`, or a `check` that calls it as
 the attacker with the victim's ids (`callRoute`, `callAction`). The suite asserts the victim's
-rows didn't change and the answer names none of the victim's ids. A new route without a spec
-fails the suite.
+rows didn't change and the answer names none of the victim's ids. A `check` returns what the call
+answered; one that returns nothing fails unless the spec says why in `noOutput`. A new route without a spec
+fails the suite. So does a `"use server"` inside a file rather than at its top.
 
 ## Taking updates
 

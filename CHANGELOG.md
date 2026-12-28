@@ -6,6 +6,33 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.2.0]
+
+No table changes, so no migration. The test kit catches wirings it used to pass. An app wired
+as the README shows stays green with no edits, with the exceptions under "What can turn red".
+
+### Changed: what can turn red
+
+- `defineAuthFlowSuite` sends a request from another origin with a valid session cookie and
+  expects a 403. It fails if `advanced.disableCSRFCheck` or `advanced.disableOriginCheck` is
+  set, or if `trustedOrigins` covers any site. `build` must return the better-auth instance
+  itself (what `createAuth()` returns), not a wrapper around its `handler`.
+- `defineTenantIsolationSuite` fails a `check` that returns `undefined`. Return what the call
+  answered, or say why there is nothing in the spec: `{ check, noOutput: "why" }`.
+- A `check` that returns a `Response` now has its body compared. One that was already read
+  fails: return the text that was read instead.
+- `discoverActions` throws on a `"use server"` inside a file, which no test can call. Move
+  the function into a module that starts with `"use server"`.
+
+### Added: two checks to turn on
+
+- `defineAuthFlowSuite({ app: { auth, policy: { signupEnabled, requireTwoFactor } } })`
+  fails when the app's real auth object, built without the suite's overrides, was not built
+  with that policy or not built by `createAuth()`.
+- `defineAccountPurgeSuite({ ..., deletion: { createDb, seed, deleteAccountData } })` seeds
+  an account, deletes it and fails if any table still names it, or if `seed` left a table in
+  `explicitlyPurged` without a row. Without `deletion` the suite only checks the lists.
+
 ## [0.1.1]
 
 No table changes, so no migration. Two things can turn an app's CI red, both on purpose: an

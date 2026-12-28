@@ -6,6 +6,8 @@
  * fits (its specs file says how). For each call the suite asserts that
  *   1. none of the victim's rows changed, and no new row names the victim, and
  *   2. the answer contains none of the victim's ids or email.
+ * A `check` returns what the call answered; one that returns nothing fails, unless its spec
+ * says in `noOutput` why there is no answer to read.
  * A new route or action without an entry in the specs fails the suite until someone decides
  * how to exercise it, or writes down why it is public.
  *
@@ -42,7 +44,14 @@ export type IsolationHarness = {
 	attacker: IsolationAccount;
 };
 
-export type IsolationSpec<H> = { public: string } | { check: (h: H) => Promise<unknown> };
+export type IsolationSpec<H> =
+	| { public: string }
+	| {
+			/** Calls the entry point as the attacker and returns what it answered. */
+			check: (h: H) => Promise<unknown>;
+			/** Why this call answers nothing, so `check` returns `undefined`. */
+			noOutput?: string;
+	  };
 
 export const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 
@@ -52,6 +61,9 @@ function walk(dir: string): string[] {
 		return statSync(path).isDirectory() ? walk(path) : [path];
 	});
 }
+
+/** `"use server"` opening a function body or standing alone on a line. */
+const SERVER_DIRECTIVE = /(?:\{|^)\s*(["'])use server\1\s*(?:;|$)/m;
 
 /** The names a module exports through `export { a, b as c }` lists. */
 function listedExports(source: string): string[] {
@@ -103,13 +115,23 @@ export function discoverRoutes(appDir: string): Map<string, string> {
 	return found;
 }
 
-/** "file#name" (file relative to `root`) for every export of every "use server" module under `srcDir`. */
+/**
+ * "file#name" (file relative to `root`) for every export of every "use server" module under
+ * `srcDir`. Throws on a `"use server"` inside a file, which no test could call.
+ */
 export function discoverActions(srcDir: string, root: string): Map<string, string> {
 	const found = new Map<string, string>();
 	const files = walk(srcDir).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
 	for (const file of files) {
 		const source = readFileSync(file, "utf8");
-		if (!/^["']use server["'];?/.test(withoutLeadingComments(source))) continue;
+		if (!/^["']use server["'];?/.test(withoutLeadingComments(source))) {
+			if (SERVER_DIRECTIVE.test(source)) {
+				throw new Error(
+					`${file}: move the inline "use server" function into a module that starts with "use server", so it can be checked.`,
+				);
+			}
+			continue;
+		}
 		refuseStarExports(file, source);
 		const declared = [...source.matchAll(/export\s+(?:const|(?:async\s+)?function)\s+(\w+)/g)].map(
 			(m) => m[1] ?? "",
@@ -149,6 +171,15 @@ export function leaks(output: unknown, who: IsolationAccount): string[] {
 	return [who.id, who.email, ...(who.marks ?? []), ...Object.values(who.extra)].filter(
 		(m) => m && text.includes(m.toLowerCase()),
 	);
+}
+
+/** A `Response` serialises to `{}`, so its body is read; anything else is returned as is. */
+async function readable(output: unknown): Promise<unknown> {
+	if (!(output instanceof Response)) return output;
+	if (output.bodyUsed) {
+		throw new Error("`check` returned a Response it had already read: return what it read.");
+	}
+	return { headers: [...output.headers], body: await output.text() };
 }
 
 /**
@@ -232,9 +263,10 @@ export function defineTenantIsolationSuite<H extends IsolationHarness>(
 			expect(Object.keys(actionSpecs).filter((k) => !actions.has(k))).toEqual([]);
 		});
 
-		it("every public entry point says why", () => {
+		it("every public entry point says why, and every one with no output does too", () => {
 			for (const spec of [...Object.values(routeSpecs), ...Object.values(actionSpecs)]) {
 				if ("public" in spec) expect(spec.public.length).toBeGreaterThan(20);
+				else if (spec.noOutput !== undefined) expect(spec.noOutput.length).toBeGreaterThan(20);
 			}
 		});
 
@@ -262,12 +294,18 @@ export function defineTenantIsolationSuite<H extends IsolationHarness>(
 			if ("public" in spec) continue;
 			it(key, async () => {
 				const before = await rowsNaming(harness.db, options.tables, harness.victim);
-				const output = await spec.check(harness);
+				const output = await readable(await spec.check(harness));
 				expect(
 					await rowsNaming(harness.db, options.tables, harness.victim),
 					"the victim's rows changed",
 				).toEqual(before);
 				expect(leaks(output, harness.victim), "the answer named the victim").toEqual([]);
+				if (spec.noOutput === undefined) {
+					expect(
+						output,
+						"`check` returned nothing, so no answer was compared: return it, or say why in `noOutput`",
+					).not.toBe(undefined);
+				}
 			});
 		}
 	});
