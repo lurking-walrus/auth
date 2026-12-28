@@ -6,7 +6,7 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
-## [Unreleased]
+## [0.2.0]
 
 No table changes, so no migration. The test kit catches wirings it used to pass. An app wired
 as the README shows stays green with no edits, with the exceptions under "What can turn red".
