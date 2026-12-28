@@ -1,0 +1,36 @@
+name: Dependabot health
+
+# A failed Dependabot update run shows only under Insights, so nobody hears of it and updates
+# can stall (#8). This fails when the latest run of any update job in the past week failed,
+# and a failed scheduled run notifies a person.
+on:
+  schedule:
+    - cron: "17 14 * * 2" # Tuesdays, the day after .github/dependabot.yml's Monday run
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+jobs:
+  latest-runs:
+    name: Latest Dependabot runs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail when an update job's latest run failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          since=$(date -u -d '8 days ago' +%Y-%m-%d)
+          # One group per job: the title up to " - Update #<number>".
+          failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=dynamic&created=>=$since&per_page=100" \
+            --jq '[.workflow_runs[] | select((.path | endswith("dependabot-updates")) and .status == "completed")]
+              | group_by(.display_title | split(" - Update")[0])
+              | map(max_by(.created_at))
+              | .[] | select(.conclusion == "failure") | "- \(.display_title): \(.html_url)"')
+          if [ -n "$failed" ]; then
+            echo "::error::A Dependabot update job is failing. See the run summary."
+            printf '### Failing Dependabot jobs\n\n%s\n' "$failed" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "No Dependabot update job is failing."

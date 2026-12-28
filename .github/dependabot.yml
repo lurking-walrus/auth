@@ -2,6 +2,9 @@ version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/"
+    # No `cooldown` here, so Dependabot's default applies: version updates wait 3 days (#8),
+    # security updates don't. pnpm applies the wait to the whole lockfile, so one young
+    # package can fail every update until it is 3 days old.
     schedule:
       interval: "weekly"
       day: "monday"
