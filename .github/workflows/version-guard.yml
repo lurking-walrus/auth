@@ -10,6 +10,9 @@ name: Version guard
 # and the parts of package.json that shape the package (exports, files, dependencies,
 # peerDependencies, engines).
 #
+# A changed version must also be higher than the highest one on npm
+# (.github/scripts/version-order.mjs), whatever else the PR touches.
+#
 # Whenever it requires a bump, it also requires a matching CHANGELOG.md section for the new
 # version: release.yml publishes that section as the GitHub Release notes, so a bump with no
 # changelog entry would ship with none.
@@ -65,15 +68,15 @@ jobs:
             TOUCHED=$(printf '%s\npackage.json (%s)' "$TOUCHED" "$SHAPE_CHANGED" | sed '/^$/d')
           fi
 
-          if [ -z "$TOUCHED" ]; then
-            echo "::notice::No published-package files changed, no version bump needed."
-            exit 0
-          fi
-
           BASE_VERSION=$(node -p "require('/tmp/base-package.json').version")
           HEAD_VERSION=$(node -p "require('./package.json').version")
 
+          # A new version is checked even when nothing else shipped changes: merging it publishes.
           if [ "$BASE_VERSION" = "$HEAD_VERSION" ]; then
+            if [ -z "$TOUCHED" ]; then
+              echo "::notice::No published-package files changed, no version bump needed."
+              exit 0
+            fi
             echo "::error::This PR changes the published package but leaves the version at $HEAD_VERSION."
             {
               echo "### Version bump required"
@@ -93,6 +96,19 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+
+          # Higher than everything on npm, in semver order: a lower one, or one already there,
+          # would publish nothing or move `latest` back. Only E404 means "nothing there yet".
+          NAME=$(node -p "require('./package.json').name")
+          if ! npm view "$NAME" versions --json >/tmp/published.json 2>/tmp/npm.err; then
+            if ! grep -q E404 /tmp/npm.err; then
+              cat /tmp/npm.err
+              echo "::error::Could not ask npm which versions of $NAME exist."
+              exit 1
+            fi
+            echo '[]' >/tmp/published.json
+          fi
+          node .github/scripts/version-order.mjs "$HEAD_VERSION" /tmp/published.json
 
           echo "::notice::Version bumped $BASE_VERSION to $HEAD_VERSION."
 
