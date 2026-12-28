@@ -32,8 +32,11 @@ tests use placeholders.
 - Merging to `main` publishes when `package.json`'s `version` is new on npm
   (`.github/workflows/release.yml`, trusted publishing with provenance, then the `v<version>`
   tag and Release). Never publish by hand, and never cut a Release by hand.
+  Only the `publish` job holds `id-token: write`: keep checkouts, installs and package
+  scripts out of it.
 - Bump `version` and add a `## [<version>]` section to `CHANGELOG.md` in the same PR.
-  `version-guard.yml` fails a PR that changes what ships without both. Semver: patch for a
+  `version-guard.yml` fails a PR that changes what ships without both.
+  The version must be higher than every version on npm. Semver: patch for a
   fix (a security fix is a patch, released at once), minor for a new option or export, major
   for anything an app must change.
 - Write the CHANGELOG entry for the app developer reading the Dependabot PR.
