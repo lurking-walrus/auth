@@ -6,6 +6,20 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [Unreleased]
+
+No table changes, so no migration, and nothing an app has to edit.
+
+### Fixed
+
+- Plugins with their own tables work: the tables passed in `createAuth({ schema })` under the
+  plugin's model names (`organization`, `member`, `invitation`) now reach the database adapter.
+  Before, better-auth failed with "Drizzle schema mismatch". A plugin model that would be
+  stored in one of this package's tables makes `createAuth()` throw.
+- `createActionClients(helpers, { base })` accepts the app's own next-safe-action client,
+  `handleServerError` included, and the three clients keep its types (`parsedInput`, `ctx`,
+  `serverError`).
+
 ## [0.2.0]
 
 No table changes, so no migration. The test kit catches wirings it used to pass. An app wired

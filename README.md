@@ -144,7 +144,7 @@ The package reads no environment variables: everything comes in as an option.
 | `trustedOrigins` | none | Origins trusted on top of `baseURL` |
 | `mobile` | none | `{ appScheme, development }` for an Expo app |
 | `plugins` | none | More better-auth plugins, after this package's, before `nextCookies()` |
-| `schema` | this package's | The auth tables, if the app defines its own copies |
+| `schema` | this package's | The auth tables, if the app defines its own copies, and the tables `plugins` bring |
 | `linkExpirySeconds` | `3600` | Lifetime of reset and verification links |
 | `nextCookies` | `true` | Add better-auth's `nextCookies()` last |
 | `advanced` | none | Passed to better-auth (cookie prefix, IP headers) |
@@ -188,6 +188,10 @@ helpers and the server can't disagree. Paths default to the template's (`/sign-i
 `/dashboard`, `/two-factor/setup`); pass `signInPath`, `defaultNext` or
 `twoFactorSetupPath` to change them.
 
+An app with its own next-safe-action client (`handleServerError`, logging middleware) passes it
+as `createActionClients(helpers, { base })`; the three clients keep its types. Add
+`useValidated()` to the returned clients, not to `base`.
+
 Scope every query with `ownedBy()` and check every id a client sent with `assertOwnedRefs()`:
 
 ```ts
@@ -196,6 +200,22 @@ import { assertOwnedRefs, ownedBy } from "@kornorg/auth";
 await db.update(note).set(input).where(ownedBy(note.userId, user.id, eq(note.id, input.id)));
 await assertOwnedRefs(db, user.id, [{ table: folder, label: "Folder", id: input.folderId }]);
 ```
+
+### Plugins with their own tables
+
+A plugin such as better-auth's `organization()` needs tables. Define them in the app's schema
+and pass each under the plugin's model name, with any table the plugin adds a column to:
+
+```ts
+createAuth({
+	// ...
+	plugins: [organization()],
+	schema: { session, organization: organizationTable, member, invitation },
+});
+```
+
+A plugin model that would be stored in one of the package's tables is refused. A table with a
+`userId` cascades from `user.id`; one without goes in the account-purge lists (test kit).
 
 ### 5. Forms
 
