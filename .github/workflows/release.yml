@@ -34,8 +34,9 @@ name: Release
 # The jobs are split so that no code from a dependency runs next to the right to publish (#7):
 #   check    reads what is already released. Installs nothing.
 #   build    installs, tests and packs the tarball. No write permission, no id-token.
-#   publish  holds id-token. Downloads that tarball, checks its hash, name and version, and
-#            publishes it. No checkout, no install, no package scripts.
+#   publish  holds id-token. Downloads that tarball, checks its hash, name and version, checks
+#            the version is higher than every one on npm, and publishes it. No checkout, no
+#            install, no package scripts.
 #   verify   installs the published version and loads it. No write permission, no id-token.
 #   release  holds contents: write. Tags and creates the GitHub Release.
 # Each job runs only for what is still missing, so a later run finishes an earlier one.
@@ -246,6 +247,29 @@ jobs:
             const { id } = report.id ? report : Object.values(report)[0];
             if (id !== process.env.EXPECTED) throw new Error(`the tarball is ${id}, not ${process.env.EXPECTED}`);
             console.log(`Publishing ${id}.`);
+          '
+
+      # version-guard.yml asks this of a pull request; asked again here, of what npm has at the
+      # moment of publishing, which may be newer than what the pull request was checked against.
+      # `semver` is the copy that ships inside npm, so nothing is installed.
+      - name: Refuse a version that is not higher than every published one
+        env:
+          NAME: ${{ needs.check.outputs.name }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm view "$NAME" versions --json --prefer-online >published.json
+          # shellcheck disable=SC2016 # the ${} below is JavaScript's, not the shell's
+          NODE_PATH="$(npm root --global)/npm/node_modules" node -e '
+            const semver = require("semver");
+            const published = [require("./published.json")].flat();
+            const highest = semver.sort(published).at(-1);
+            const { VERSION } = process.env;
+            if (!semver.gt(VERSION, highest)) {
+              console.log(`::error::${VERSION} is not higher than ${highest}, the highest version on npm.`);
+              process.exit(1);
+            }
+            console.log(`${VERSION} is higher than ${highest}.`);
           '
 
       - name: Publish to npm
