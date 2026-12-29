@@ -15,10 +15,12 @@ What every app gets, with nothing to turn on:
   single-use invitations (stored as a SHA-256, expiring, optionally bound to one address).
   `signupEnabled: true` opens it.
 - **Terms consent.** Every sign-up, by email or by Google, Apple or Microsoft, must carry the
-  current legal version. Checked on the server.
+  current legal version. Checked on the server. The server records when it was accepted, and
+  `/update-user` can't change either field.
 - **Two-factor required** (authenticator app and backup codes; no emailed codes, no trusted
   devices), after a password and after a social sign-in alike. `requireTwoFactor: false`
   makes it optional per person.
+- **A password change signs out the account's other sessions.**
 - **Account linking** only when both sides have a verified email.
 - **Rate limits in the database**, so they hold across Lambda instances.
 - **A password reset signs the account out everywhere.**

@@ -6,6 +6,25 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [Unreleased]
+
+No table changes, so no migration. An app wired as the README shows needs no edit.
+
+### Changed
+
+- The server records `legalAcceptedAt` at an email sign-up. A value the client sends is
+  accepted and replaced, so installed apps that send one keep working.
+- `/update-user` (and `auth.api.updateUser`) answers 400 when asked to change
+  `legalAcceptedVersion` or `legalAcceptedAt`. Server code that writes the `user` row, such as
+  a screen that records new Terms, is not affected.
+- A password change signs out the account's other sessions, whatever `revokeOtherSessions`
+  says. The browser that made the change gets a new session cookie; a client that keeps the
+  token itself must take the new one from the response.
+
+### Added
+
+- `defineAuthFlowSuite` checks both, so it can turn red for an app whose plugins undo them.
+
 ## [0.2.0]
 
 No table changes, so no migration. The test kit catches wirings it used to pass. An app wired

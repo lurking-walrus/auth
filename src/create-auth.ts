@@ -23,6 +23,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies as nextCookiesPlugin } from "better-auth/next-js";
 import { accountDeletion, type DeletedAccount } from "./account-deletion";
 import { type PurgeTables, purgeAuthRows } from "./account-purge";
+import { serverSetFields, termsEditRefusal } from "./account-rules";
 import { type DatabaseSource, resolveDatabase } from "./database";
 import { hardenedAuthOptions, PASSWORD_RESET_POLICY, type SocialCredentials } from "./hardening";
 import { type MobileOptions, mobileAuth } from "./mobile";
@@ -259,10 +260,14 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 		...(options.advanced ? { advanced: options.advanced } : {}),
 		hooks: {
 			before: createAuthMiddleware(async (ctx) => {
-				const refusal = passwordPolicyRefusal(ctx.path, ctx.body);
+				const refusal =
+					passwordPolicyRefusal(ctx.path, ctx.body) ?? termsEditRefusal(ctx.path, ctx.body);
 				if (refusal) throw new APIError("BAD_REQUEST", { message: refusal });
 				// The Terms consent and the sign-up switch are checked by the gates in
 				// hardening.ts, for the email form and for social sign-ups alike.
+				// Merged over the request's body (./account-rules.ts).
+				const set = serverSetFields(ctx.path);
+				if (set) return { context: { body: set } };
 			}),
 		},
 		plugins: [

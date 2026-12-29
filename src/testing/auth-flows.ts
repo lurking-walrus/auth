@@ -177,6 +177,51 @@ export function defineAuthFlowSuite(options: AuthFlowSuiteOptions): void {
 			expect(weak.status).toBe(400);
 		});
 
+		it("records when the Terms were accepted itself, and keeps that through a profile update", async () => {
+			const ctx = await setup({ signupEnabled: true });
+			const jar = new CookieJar();
+			const started = Date.now() - 1000;
+			const sent = { legalAcceptedAt: "2000-01-01T00:00:00.000Z" };
+			expect((await ctx.signUp("a@example.com", sent, jar)).status).toBe(200);
+			const read = async () => (await ctx.db.select().from(schema.user))[0];
+			const accepted = await read();
+			expect(accepted?.legalAcceptedAt?.getTime()).toBeGreaterThan(started);
+			for (const change of [{ legalAcceptedVersion: "other" }, sent]) {
+				expect((await ctx.post("/update-user", change, jar)).status).toBe(400);
+			}
+			expect((await ctx.post("/update-user", { name: "Renamed" }, jar)).status).toBe(200);
+			expect(await read()).toMatchObject({
+				name: "Renamed",
+				legalAcceptedVersion: legalVersion,
+				legalAcceptedAt: accepted?.legalAcceptedAt,
+			});
+		});
+
+		it("a password change signs out the account's other sessions", async () => {
+			const ctx = await setup({ signupEnabled: true });
+			const jar = new CookieJar();
+			const other = new CookieJar();
+			const email = "a@example.com";
+			expect((await ctx.signUp(email, {}, jar)).status).toBe(200);
+			expect((await ctx.post("/sign-in/email", { email, password: PASSWORD }, other)).status).toBe(
+				200,
+			);
+			const changed = await ctx.post(
+				"/change-password",
+				{
+					currentPassword: PASSWORD,
+					newPassword: "a brand new passphrase 42",
+					revokeOtherSessions: false,
+				},
+				jar,
+			);
+			expect(changed.status).toBe(200);
+			// The one left is the replacement this browser was just given.
+			expect(await ctx.db.select().from(schema.session)).toHaveLength(1);
+			expect((await ctx.post("/update-user", { name: "Here" }, jar)).status).toBe(200);
+			expect((await ctx.post("/update-user", { name: "There" }, other)).status).toBe(401);
+		});
+
 		it("refuses a request from another origin, even with a valid session cookie", async () => {
 			const ctx = await setup({ signupEnabled: true });
 			const ownOrigin = (await checkOriginsAsInProduction(ctx.auth)) ?? new URL(baseURL).origin;
