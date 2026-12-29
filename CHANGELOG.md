@@ -6,6 +6,16 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [Unreleased]
+
+No table changes, so no migration. Types only.
+
+### Fixed
+
+- `typeof auth.$Infer.Session` has the fields that the app's `plugins` add, such as
+  `activeOrganizationId` from better-auth's `organization()`. This needs the list to have a
+  known length, as with plain better-auth: an array written in place, or one typed as a tuple.
+
 ## [0.3.0] - 2026-12-29
 
 **Before upgrading:** `createAuth()` now refuses a secret under 32 characters. Check the length

@@ -194,6 +194,19 @@ export function secretRefusal(options: Pick<CreateAuthOptions, "secret" | "secre
 	return null;
 }
 
+/**
+ * The plugins in the order they run: ours, the app's, then `nextCookies()`. The type lists the
+ * app's first. better-auth reads the fields plugins add (`$Infer.Session`) from the start of the
+ * list and stops at the first part whose length it can't know, which ours is.
+ */
+function appPluginsFirst<
+	Before extends BetterAuthPlugin,
+	const App extends BetterAuthPlugin[],
+	After extends BetterAuthPlugin,
+>(before: Before[], app: App, after: After[]) {
+	return [...before, ...app, ...after] as unknown as [...App, ...(Before | After)[]];
+}
+
 export { type AuthPolicy, authPolicyOf } from "./policy";
 
 export function createAuth<const P extends BetterAuthPlugin[] = []>(options: CreateAuthOptions<P>) {
@@ -312,21 +325,23 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 				if (set) return { context: { body: set } };
 			}),
 		},
-		plugins: [
-			...hardening.plugins,
-			// Settings, Security, Delete account (ADR-0031): the app's data first, then every auth row.
-			accountDeletion({
-				deleteAccountData: async (account) => {
-					await options.deleteAccountData?.(account);
-					await purgeAuthRows(resolveDatabase(options.db), account, tables as PurgeTables);
-				},
-			}),
-			...(mobile?.plugins ?? []),
-			...((options.plugins ?? []) as P),
+		plugins: appPluginsFirst(
+			[
+				...hardening.plugins,
+				// Settings, Security, Delete account (ADR-0031): the app's data first, then every auth row.
+				accountDeletion({
+					deleteAccountData: async (account) => {
+						await options.deleteAccountData?.(account);
+						await purgeAuthRows(resolveDatabase(options.db), account, tables as PurgeTables);
+					},
+				}),
+				...(mobile?.plugins ?? []),
+			],
+			(options.plugins ?? []) as P,
 			// nextCookies() makes Set-Cookie headers from server actions stick (App Router). It
 			// must stay the last plugin.
-			...(options.nextCookies === false ? [] : [nextCookiesPlugin()]),
-		],
+			options.nextCookies === false ? [] : [nextCookiesPlugin()],
+		),
 	});
 
 	recordAuthPolicy(auth, { requireTwoFactor, signupEnabled });
