@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -44,5 +44,58 @@ describe("the version guard's order check", () => {
 	it("reads the bare string npm prints for a single version", () => {
 		expect(accepts("0.1.0", "0.1.0")).toBe(false);
 		expect(accepts("0.1.1", "0.1.0")).toBe(true);
+	});
+});
+
+/** The publish job's own check, run as written in release.yml, against a stand-in registry. */
+describe("the release's order check", () => {
+	const workflow = readFileSync(
+		join(import.meta.dirname, "..", ".github", "workflows", "release.yml"),
+		"utf8",
+	);
+	const step = workflow
+		.split("- name: Refuse a version that is not higher than every published one")[1]
+		?.split("run: |\n")[1]
+		?.split("\n      - name:")[0]
+		?.replace(/^ {10}/gm, "");
+	const globalRoot = execFileSync("npm", ["root", "--global"], { encoding: "utf8" }).trim();
+	writeFileSync(
+		join(dir, "npm"),
+		`#!/bin/sh\n[ "$1" = root ] && echo '${globalRoot}' && exit\n[ -n "$PUBLISHED" ] && echo "$PUBLISHED" && exit\nexit 1\n`,
+	);
+	chmodSync(join(dir, "npm"), 0o755);
+
+	function publishes(candidate: string, published: string | string[] | null): boolean {
+		return (
+			spawnSync("bash", ["-c", step as string], {
+				cwd: dir,
+				env: {
+					...process.env,
+					PATH: `${dir}:${process.env.PATH}`,
+					NAME: "example",
+					VERSION: candidate,
+					PUBLISHED: published === null ? "" : JSON.stringify(published),
+				},
+			}).status === 0
+		);
+	}
+
+	it.each([
+		["0.9.2", ["0.9.0", "0.9.1"], true],
+		["0.10.0", ["0.9.1"], true],
+		["1.0.0", ["1.0.0-rc.1"], true],
+		["1.0.0-rc.10", ["1.0.0-rc.9"], true],
+		["0.9.1", ["0.9.0", "0.9.1"], false],
+		["0.8.3", ["0.8.2", "0.9.1"], false],
+		["1.0.0-rc.1", ["1.0.0"], false],
+		["1.0.0-rc.9", ["1.0.0-rc.10"], false],
+		["0.2.0", "0.1.0", true],
+		["0.1.0", "0.1.0", false],
+	])("for %s over %j publishes: %s", (candidate, published, expected) => {
+		expect(publishes(candidate, published)).toBe(expected);
+	});
+
+	it("does not publish when npm can't be asked", () => {
+		expect(publishes("9.9.9", null)).toBe(false);
 	});
 });
