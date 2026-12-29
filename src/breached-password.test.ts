@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { haveIBeenPwned } from "better-auth/plugins";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAuth } from "./create-auth";
@@ -11,8 +10,9 @@ afterEach(() => {
 
 it("takes better-auth's breached-password plugin, the README's route to that check", async () => {
 	const password = "a long breached passphrase";
-	const hash = createHash("sha1").update(password).digest("hex").toUpperCase();
-	vi.stubGlobal("fetch", async () => new Response(`${hash.slice(5)}:12`));
+	// The service's answer: the rest of this passphrase's SHA-1, and how often it was seen.
+	const listed = "481DDE9143A8716E46427A1F82C42B7DBBA";
+	vi.stubGlobal("fetch", async () => new Response(`${listed}:12`));
 	const auth = createAuth({
 		db: await createTestDb(),
 		secret: "test-secret-test-secret-test-secret-1234",

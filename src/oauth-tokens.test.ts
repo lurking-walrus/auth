@@ -78,7 +78,7 @@ const stored = async (db: TestDb) => {
 describe("stored OAuth tokens", () => {
 	it("are encrypted at sign-in, and come back readable through better-auth", async () => {
 		const { db, auth } = await setUp();
-		stubGoogle({ access_token: "ya29.access", refresh_token: "1//refresh" });
+		stubGoogle({ access_token: "first-access", refresh_token: "first-refresh" });
 		const jar = new CookieJar();
 		expect((await googleSignIn(auth, jar)).status).toBe(302);
 
@@ -87,30 +87,30 @@ describe("stored OAuth tokens", () => {
 		expect(row.refreshToken).toMatch(/^[0-9a-f]{40,}$/);
 		const headers = new Headers({ cookie: jar.header() });
 		const got = await auth.api.getAccessToken({ body: { accountId: row.id }, headers });
-		expect(got.accessToken).toBe("ya29.access");
+		expect(got.accessToken).toBe("first-access");
 	});
 
 	it("still read a plain-text row from an earlier version, and encrypt it when refreshed", async () => {
 		const { db, auth } = await setUp();
-		stubGoogle({ access_token: "ya29.first", refresh_token: "1//first" });
+		stubGoogle({ access_token: "first-access", refresh_token: "first-refresh" });
 		const jar = new CookieJar();
 		await googleSignIn(auth, jar);
 		const headers = new Headers({ cookie: jar.header() });
 		const row = await stored(db);
-		const plain = { accessToken: "ya29.plain", refreshToken: "1//plain" };
+		const plain = { accessToken: "plain-access", refreshToken: "plain-refresh" };
 		await db
 			.update(schema.account)
 			.set({ ...plain, accessTokenExpiresAt: new Date(Date.now() + 3600_000) })
 			.where(eq(schema.account.userId, "u1"));
 		const got = await auth.api.getAccessToken({ body: { accountId: row.id }, headers });
-		expect(got.accessToken).toBe("ya29.plain");
+		expect(got.accessToken).toBe("plain-access");
 
-		stubGoogle({ access_token: "ya29.second" });
+		stubGoogle({ access_token: "second-access" });
 		const refreshed = await auth.api.refreshToken({ body: { accountId: row.id }, headers });
-		expect(refreshed.accessToken).toBe("ya29.second");
-		expect((await stored(db)).accessToken).not.toContain("ya29");
+		expect(refreshed.accessToken).toBe("second-access");
+		expect((await stored(db)).accessToken).not.toContain("second");
 
-		stubGoogle({ access_token: "ya29.third", refresh_token: "1//third" });
+		stubGoogle({ access_token: "third-access", refresh_token: "third-refresh" });
 		await googleSignIn(auth, new CookieJar());
 		expect((await stored(db)).refreshToken).toMatch(/^[0-9a-f]{40,}$/);
 	});
