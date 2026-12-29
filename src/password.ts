@@ -15,6 +15,12 @@ export const MAX_PASSWORD_LENGTH = 128; // upper bound: avoids DoS on the hash
 /** Set true to additionally require upper + lower + number + special char. */
 export const REQUIRE_COMPOSITION = false;
 
+/**
+ * Deliberately short, not a breach corpus: this file ships in `./client` too, and the
+ * 12-character minimum already rules out most published common passwords. An app that needs
+ * NIST 800-63B's breached-password check adds better-auth's `haveIBeenPwned()` plugin to
+ * `createAuth()` (README, "Common and breached passwords").
+ */
 const COMMON = new Set([
 	"password",
 	"password1",

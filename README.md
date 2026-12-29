@@ -15,15 +15,19 @@ What every app gets, with nothing to turn on:
   single-use invitations (stored as a SHA-256, expiring, optionally bound to one address).
   `signupEnabled: true` opens it.
 - **Terms consent.** Every sign-up, by email or by Google, Apple or Microsoft, must carry the
-  current legal version. Checked on the server.
+  current legal version. Checked on the server. The server records when it was accepted, and
+  `/update-user` can't change either field.
 - **Two-factor required** (authenticator app and backup codes; no emailed codes, no trusted
   devices), after a password and after a social sign-in alike. `requireTwoFactor: false`
   makes it optional per person.
+- **A password change signs out the account's other sessions.**
 - **Account linking** only when both sides have a verified email.
 - **Rate limits in the database**, so they hold across Lambda instances.
 - **A password reset signs the account out everywhere.**
-- **The password policy on the server** (12 characters or more, common passwords refused),
-  on sign-up, reset and change.
+- **The password policy on the server** (12 characters or more,
+  [a short list of common passwords](#common-and-breached-passwords) refused), on sign-up,
+  reset and change.
+- **Google, Apple and Microsoft access and refresh tokens encrypted** in the database.
 - **Self-serve account deletion** at `POST /api/auth/account/delete`: typed DELETE, the
   password (or a sign-in from the last 5 minutes), the second factor; never by a token.
 - **Ownership and roles**: `ownedBy()`, `assertOwnedRefs()`, and `user`/`admin` roles that
@@ -132,7 +136,8 @@ The package reads no environment variables: everything comes in as an option.
 | Option | Default | What it does |
 | --- | --- | --- |
 | `db` | required | The app's Drizzle Postgres database, or a function returning it |
-| `secret` | required | 32 or more random characters; also encrypts two-factor secrets |
+| `secret` | required | 32 or more random characters; signs sessions and encrypts two-factor secrets and OAuth tokens |
+| `secrets` | none | Versioned secrets for [rotation](#rotating-the-secret) |
 | `baseURL` | required | The app's URL; its host labels the authenticator entry |
 | `legalVersion` | required | The Terms version a sign-up must carry |
 | `sendEmail` | required | Sends `{ kind, to, subject, text, url }` for reset and verification links |
@@ -144,7 +149,7 @@ The package reads no environment variables: everything comes in as an option.
 | `trustedOrigins` | none | Origins trusted on top of `baseURL` |
 | `mobile` | none | `{ appScheme, development }` for an Expo app |
 | `plugins` | none | More better-auth plugins, after this package's, before `nextCookies()` |
-| `schema` | this package's | The auth tables, if the app defines its own copies |
+| `schema` | this package's | The auth tables, if the app defines its own copies, and the tables `plugins` bring |
 | `linkExpirySeconds` | `3600` | Lifetime of reset and verification links |
 | `nextCookies` | `true` | Add better-auth's `nextCookies()` last |
 | `advanced` | none | Passed to better-auth (cookie prefix, IP headers) |
@@ -152,6 +157,74 @@ The package reads no environment variables: everything comes in as an option.
 `createAuth()` throws on the better-auth options that would switch off its CSRF and origin
 checks or its rate limits. `plugins` is for adding
 checks; never use a plugin to undo one of the package's (the test kit would catch most).
+
+#### The secret, and builds
+
+Generate one with `openssl rand -base64 32`. `createAuth()` throws on a secret under 32
+characters and there is no option to allow one. A build that runs without the app's env
+validation (CI, `SKIP_ENV_VALIDATION`) still evaluates `createAuth()`, so give the build step
+a placeholder of 32 characters or more, never a real secret:
+
+```yaml
+env:
+  SKIP_ENV_VALIDATION: "1"
+  BETTER_AUTH_SECRET: build-only-placeholder-not-a-real-secret
+```
+
+Keep the app's env validation on where it runs, so a placeholder can't reach production.
+
+#### Rotating the secret
+
+Don't just replace `secret`: it encrypts every authenticator enrolment, and they would all
+stop working. Keep the old value in `secret` and add the new one to `secrets`:
+
+```ts
+createAuth({
+	// ...
+	secret: env.BETTER_AUTH_SECRET, // unchanged: reads what was encrypted before rotating
+	secrets: [{ version: 1, value: env.BETTER_AUTH_SECRET_1 }],
+});
+```
+
+The next time, put a higher version first and keep the earlier entries:
+`[{ version: 2, value: ... }, { version: 1, value: ... }]`.
+
+- The first entry signs and encrypts and needs 32 characters. `secret` and later entries only
+  decrypt, so a shorter old secret can be rotated away from this way.
+- Rotating signs everyone out, and ends sign-ins in progress and unopened email-verification
+  links. People sign in again with the same authenticator and backup codes.
+- Stored values are not re-encrypted all at once. OAuth tokens are rewritten at the next
+  sign-in or refresh, but an authenticator secret stays under the key it was enrolled with.
+  Removing an old key locks out whoever still has data under it, until they enrol again or an
+  operator helps. After a leak of the old secret, have people turn two-factor off and on
+  (where it is required, reset their enrolment) and only then remove the key.
+- better-auth also reads a `BETTER_AUTH_SECRETS` environment variable when `secrets` is not
+  given. `createAuth()` does not check the length of what comes from there, so pass `secrets`.
+
+#### OAuth tokens
+
+`account.accessToken` and `account.refreshToken` are encrypted with the secret. Read them
+through better-auth (`auth.api.getAccessToken`), not from the table. A plain-text row from an
+earlier version is still read, and is encrypted at the next sign-in or refresh. `idToken` is
+not encrypted: better-auth has no setting for it.
+
+#### Common and breached passwords
+
+The built-in list is short on purpose. It ships in `@kornorg/auth/client` too, so a large
+list would be weight in every browser bundle, and the 12-character minimum already rules out
+most published common passwords. It is not the breached-password check of NIST SP 800-63B,
+which needs a corpus far too large to bundle. For that, add better-auth's plugin:
+
+```ts
+import { haveIBeenPwned } from "better-auth/plugins";
+
+createAuth({ /* ... */ plugins: [haveIBeenPwned()] });
+```
+
+It checks on sign-up, reset and change by sending the first 5 characters of the password's
+SHA-1 hash to `api.pwnedpasswords.com`, and refuses the password change when the service
+can't be reached. It is off by default because it adds that outside call: check the app's
+privacy page covers it before turning it on.
 
 ### 3. The route handler
 
@@ -188,6 +261,10 @@ helpers and the server can't disagree. Paths default to the template's (`/sign-i
 `/dashboard`, `/two-factor/setup`); pass `signInPath`, `defaultNext` or
 `twoFactorSetupPath` to change them.
 
+An app with its own next-safe-action client (`handleServerError`, logging middleware) passes it
+as `createActionClients(helpers, { base })`; the three clients keep its types. Add
+`useValidated()` to the returned clients, not to `base`.
+
 Scope every query with `ownedBy()` and check every id a client sent with `assertOwnedRefs()`:
 
 ```ts
@@ -196,6 +273,22 @@ import { assertOwnedRefs, ownedBy } from "@kornorg/auth";
 await db.update(note).set(input).where(ownedBy(note.userId, user.id, eq(note.id, input.id)));
 await assertOwnedRefs(db, user.id, [{ table: folder, label: "Folder", id: input.folderId }]);
 ```
+
+### Plugins with their own tables
+
+A plugin such as better-auth's `organization()` needs tables. Define them in the app's schema
+and pass each under the plugin's model name, with any table the plugin adds a column to:
+
+```ts
+createAuth({
+	// ...
+	plugins: [organization()],
+	schema: { session, organization: organizationTable, member, invitation },
+});
+```
+
+A plugin model that would be stored in one of the package's tables is refused. A table with a
+`userId` cascades from `user.id`; one without goes in the account-purge lists (test kit).
 
 ### 5. Forms
 

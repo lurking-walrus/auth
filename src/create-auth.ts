@@ -7,6 +7,7 @@
  *   export const auth = createAuth({
  *     db,
  *     secret: env.BETTER_AUTH_SECRET,
+ *     // secrets: [{ version: 1, value: env.BETTER_AUTH_SECRET_NEXT }], // to rotate: README
  *     baseURL: env.NEXT_PUBLIC_APP_URL,
  *     legalVersion: LEGAL_VERSION,
  *     signupEnabled: env.NEXT_PUBLIC_SIGNUP_ENABLED,
@@ -23,10 +24,12 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies as nextCookiesPlugin } from "better-auth/next-js";
 import { accountDeletion, type DeletedAccount } from "./account-deletion";
 import { type PurgeTables, purgeAuthRows } from "./account-purge";
+import { serverSetFields, termsEditRefusal } from "./account-rules";
 import { type DatabaseSource, resolveDatabase } from "./database";
 import { hardenedAuthOptions, PASSWORD_RESET_POLICY, type SocialCredentials } from "./hardening";
 import { type MobileOptions, mobileAuth } from "./mobile";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordError } from "./password";
+import { pluginTableRefusal } from "./plugin-tables";
 import { recordAuthPolicy } from "./policy";
 import * as authSchema from "./schema";
 import { USER_ADDITIONAL_FIELDS } from "./user-fields";
@@ -50,8 +53,18 @@ export type AuthSchema = typeof authSchema.authTables & {
 export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	/** The app's Drizzle Postgres database, or a function returning it. */
 	db: DatabaseSource;
-	/** At least 32 random characters. Also encrypts two-factor secrets and backup codes. */
+	/**
+	 * At least 32 random characters. Signs sessions and encrypts two-factor secrets, backup
+	 * codes and OAuth tokens. With `secrets`, this is only the key that reads what was
+	 * encrypted before the first rotation, and may then be any length.
+	 */
 	secret: string;
+	/**
+	 * Versioned secrets, to rotate without breaking two-factor enrolments (better-auth's
+	 * `secrets`). The first entry signs and encrypts and needs at least 32 characters; the
+	 * others, and `secret`, only decrypt. Rotating signs everyone out. See the README.
+	 */
+	secrets?: { version: number; value: string }[];
 	/** The app's own URL. Its host is also the label an authenticator app shows. */
 	baseURL: string;
 	/**
@@ -88,8 +101,13 @@ export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	 * are for adding checks, never for undoing one of the package's.
 	 */
 	plugins?: P;
-	/** The auth tables, when the app defines its own copies. Defaults to `@kornorg/auth/schema`. */
-	schema?: Partial<AuthSchema>;
+	/**
+	 * The auth tables, when the app defines its own copies, and the tables of any `plugins`
+	 * that bring their own, each under the plugin's model name (`organization`, `member`).
+	 * The auth tables default to `@kornorg/auth/schema`.
+	 */
+	// biome-ignore lint/suspicious/noExplicitAny: `unknown` would refuse a schema typed as an interface.
+	schema?: Partial<AuthSchema> & Record<string, any>;
 	/** How long reset-password and email-verification links last, in seconds. Default 3600. */
 	linkExpirySeconds?: number;
 	/** Add better-auth's `nextCookies()` (last, as it must be). Default true. */
@@ -149,10 +167,38 @@ export function weakeningOption(
 	return null;
 }
 
+/** The shortest secret that may sign and encrypt. */
+const MIN_SECRET_LENGTH = 32;
+
+/**
+ * Why `createAuth()` can't use these secrets, or null. better-auth only warns about a short
+ * one. Older keys are not measured: they only decrypt, and refusing one would strand what
+ * it encrypted.
+ */
+export function secretRefusal(options: Pick<CreateAuthOptions, "secret" | "secrets">) {
+	const { secret, secrets } = options;
+	if (!secret) return "`secret` is required";
+	if (secrets) {
+		if (secrets.length === 0) return "`secrets` needs at least one entry";
+		if (secrets.some((s) => !Number.isSafeInteger(s.version) || s.version < 0 || !s.value)) {
+			return "each entry of `secrets` needs a `version` (0 or more) and a `value`";
+		}
+		if (new Set(secrets.map((s) => s.version)).size !== secrets.length) {
+			return "each entry of `secrets` needs its own `version`";
+		}
+	}
+	if ((secrets?.[0]?.value ?? secret).length < MIN_SECRET_LENGTH) {
+		const which = secrets ? "the first entry of `secrets`" : "`secret`";
+		return `${which} needs at least ${MIN_SECRET_LENGTH} characters (\`openssl rand -base64 32\`)`;
+	}
+	return null;
+}
+
 export { type AuthPolicy, authPolicyOf } from "./policy";
 
 export function createAuth<const P extends BetterAuthPlugin[] = []>(options: CreateAuthOptions<P>) {
-	if (!options.secret) throw new Error("createAuth: `secret` is required.");
+	const badSecret = secretRefusal(options);
+	if (badSecret) throw new Error(`createAuth: ${badSecret}.`);
 	if (!options.baseURL) throw new Error("createAuth: `baseURL` is required.");
 	if (!options.legalVersion) throw new Error("createAuth: `legalVersion` is required.");
 	const weakening = weakeningOption(options);
@@ -167,6 +213,8 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 		signupInvite: authSchema.signupInvite,
 		...options.schema,
 	};
+	const collision = pluginTableRefusal(options.plugins ?? [], tables);
+	if (collision) throw new Error(`createAuth: ${collision}.`);
 	const mobile = options.mobile ? mobileAuth(options.mobile) : null;
 
 	const hardening = hardenedAuthOptions({
@@ -197,16 +245,11 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 	const auth = betterAuth({
 		database: drizzleAdapter(adapterDb, {
 			provider: "pg",
-			schema: {
-				user: tables.user,
-				session: tables.session,
-				account: tables.account,
-				verification: tables.verification,
-				rateLimit: tables.rateLimit,
-				twoFactor: tables.twoFactor,
-			},
+			// Every table, so a plugin's own are found by their model names.
+			schema: tables,
 		}),
 		secret: options.secret,
+		...(options.secrets ? { secrets: options.secrets } : {}),
 		baseURL: options.baseURL,
 		// The base URL's own origin is always trusted; these add the mobile app and the app's own.
 		trustedOrigins: [...(mobile?.trustedOrigins ?? []), ...(options.trustedOrigins ?? [])],
@@ -259,10 +302,14 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 		...(options.advanced ? { advanced: options.advanced } : {}),
 		hooks: {
 			before: createAuthMiddleware(async (ctx) => {
-				const refusal = passwordPolicyRefusal(ctx.path, ctx.body);
+				const refusal =
+					passwordPolicyRefusal(ctx.path, ctx.body) ?? termsEditRefusal(ctx.path, ctx.body);
 				if (refusal) throw new APIError("BAD_REQUEST", { message: refusal });
 				// The Terms consent and the sign-up switch are checked by the gates in
 				// hardening.ts, for the email form and for social sign-ups alike.
+				// Merged over the request's body (./account-rules.ts).
+				const set = serverSetFields(ctx.path);
+				if (set) return { context: { body: set } };
 			}),
 		},
 		plugins: [
