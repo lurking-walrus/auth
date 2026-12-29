@@ -24,7 +24,11 @@ const fields = {
 function withPlugins() {
 	return {
 		plain: createAuth({ ...options, plugins: [organization(), fields] }),
-		mobile: createAuth({ ...options, plugins: [organization(), fields], mobile: { appScheme: "a" } }),
+		mobile: createAuth({
+			...options,
+			plugins: [organization(), fields],
+			mobile: { appScheme: "a" },
+		}),
 		noCookies: createAuth({ ...options, plugins: [organization(), fields], nextCookies: false }),
 		both: createAuth({
 			...options,
