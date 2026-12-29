@@ -28,6 +28,7 @@ import { type DatabaseSource, resolveDatabase } from "./database";
 import { hardenedAuthOptions, PASSWORD_RESET_POLICY, type SocialCredentials } from "./hardening";
 import { type MobileOptions, mobileAuth } from "./mobile";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordError } from "./password";
+import { pluginTableRefusal } from "./plugin-tables";
 import { recordAuthPolicy } from "./policy";
 import * as authSchema from "./schema";
 import { USER_ADDITIONAL_FIELDS } from "./user-fields";
@@ -99,8 +100,13 @@ export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	 * are for adding checks, never for undoing one of the package's.
 	 */
 	plugins?: P;
-	/** The auth tables, when the app defines its own copies. Defaults to `@kornorg/auth/schema`. */
-	schema?: Partial<AuthSchema>;
+	/**
+	 * The auth tables, when the app defines its own copies, and the tables of any `plugins`
+	 * that bring their own, each under the plugin's model name (`organization`, `member`).
+	 * The auth tables default to `@kornorg/auth/schema`.
+	 */
+	// biome-ignore lint/suspicious/noExplicitAny: `unknown` would refuse a schema typed as an interface.
+	schema?: Partial<AuthSchema> & Record<string, any>;
 	/** How long reset-password and email-verification links last, in seconds. Default 3600. */
 	linkExpirySeconds?: number;
 	/** Add better-auth's `nextCookies()` (last, as it must be). Default true. */
@@ -206,6 +212,8 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 		signupInvite: authSchema.signupInvite,
 		...options.schema,
 	};
+	const collision = pluginTableRefusal(options.plugins ?? [], tables);
+	if (collision) throw new Error(`createAuth: ${collision}.`);
 	const mobile = options.mobile ? mobileAuth(options.mobile) : null;
 
 	const hardening = hardenedAuthOptions({
@@ -236,14 +244,8 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 	const auth = betterAuth({
 		database: drizzleAdapter(adapterDb, {
 			provider: "pg",
-			schema: {
-				user: tables.user,
-				session: tables.session,
-				account: tables.account,
-				verification: tables.verification,
-				rateLimit: tables.rateLimit,
-				twoFactor: tables.twoFactor,
-			},
+			// Every table, so a plugin's own are found by their model names.
+			schema: tables,
 		}),
 		secret: options.secret,
 		...(options.secrets ? { secrets: options.secrets } : {}),

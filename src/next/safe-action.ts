@@ -4,8 +4,15 @@
  *
  *   export const { actionClient, authActionClient, adminActionClient } =
  *     createActionClients(helpers);
+ *
+ * Pass `{ base }` to build them on the app's own client (`handleServerError`, its own
+ * middleware): the three keep that client's types.
  */
-import { createSafeActionClient } from "next-safe-action";
+import {
+	createSafeActionClient,
+	type SafeActionClient,
+	type ValidationErrorsFormat,
+} from "next-safe-action";
 import { hasRole, ROLE_REQUIRED_MESSAGE } from "../roles";
 import { needsTwoFactorSetup, TWO_FACTOR_REQUIRED_MESSAGE } from "../two-factor-policy";
 
@@ -16,12 +23,12 @@ type SessionSource<U extends object> = {
 	twoFactorRequired: () => boolean;
 };
 
-export function createActionClients<U extends object>(
-	helpers: SessionSource<U>,
-	options: { base?: ReturnType<typeof createSafeActionClient> } = {},
-) {
-	const actionClient = options.base ?? createSafeActionClient();
+type DefaultClient = ReturnType<typeof createSafeActionClient>;
 
+/** A Standard Schema, as next-safe-action takes one. */
+type Schema = Parameters<DefaultClient["outputSchema"]>[0];
+
+function buildClients<U extends object>(helpers: SessionSource<U>, actionClient: DefaultClient) {
 	/**
 	 * Action client that requires an authenticated user. The session's user is available as
 	 * `ctx.user` inside the action. Throws (surfaced as the action's error) rather than
@@ -47,4 +54,112 @@ export function createActionClients<U extends object>(
 	});
 
 	return { actionClient, authActionClient, adminActionClient };
+}
+
+/** The clients over next-safe-action's default client. */
+type DefaultClients<U extends object> = ReturnType<typeof buildClients<U>>;
+
+export function createActionClients<U extends object>(
+	helpers: SessionSource<U>,
+	options?: { base?: DefaultClient },
+): DefaultClients<U>;
+// The app's own client. Each type parameter is inferred from `base` and carried over, with the
+// session's user added to `ctx`. It can't use `useValidated()` yet: `use()` has to come first.
+export function createActionClients<
+	U extends object,
+	ServerError,
+	ErrorsFormat extends ValidationErrorsFormat | undefined,
+	MetadataSchema extends Schema | undefined,
+	Metadata,
+	HasMetadata extends boolean,
+	Ctx extends object,
+	InputSchemaFn extends ((clientInput?: unknown) => Promise<Schema>) | undefined,
+	InputSchema extends Schema | undefined,
+	OutputSchema extends Schema | undefined,
+	const BindArgsSchemas extends readonly Schema[],
+	ShapedErrors,
+	ThrowsValidationErrors extends boolean,
+	PreValidationCtx extends object,
+>(
+	helpers: SessionSource<U>,
+	options: {
+		base: SafeActionClient<
+			ServerError,
+			ErrorsFormat,
+			MetadataSchema,
+			Metadata,
+			HasMetadata,
+			Ctx,
+			InputSchemaFn,
+			InputSchema,
+			OutputSchema,
+			BindArgsSchemas,
+			ShapedErrors,
+			ThrowsValidationErrors,
+			false,
+			PreValidationCtx
+		>;
+	},
+): {
+	actionClient: SafeActionClient<
+		ServerError,
+		ErrorsFormat,
+		MetadataSchema,
+		Metadata,
+		HasMetadata,
+		Ctx,
+		InputSchemaFn,
+		InputSchema,
+		OutputSchema,
+		BindArgsSchemas,
+		ShapedErrors,
+		ThrowsValidationErrors,
+		false,
+		PreValidationCtx
+	>;
+	authActionClient: SafeActionClient<
+		ServerError,
+		ErrorsFormat,
+		MetadataSchema,
+		Metadata,
+		HasMetadata,
+		Ctx & { user: U },
+		InputSchemaFn,
+		InputSchema,
+		OutputSchema,
+		BindArgsSchemas,
+		ShapedErrors,
+		ThrowsValidationErrors,
+		false,
+		PreValidationCtx & { user: U }
+	>;
+	adminActionClient: SafeActionClient<
+		ServerError,
+		ErrorsFormat,
+		MetadataSchema,
+		Metadata,
+		HasMetadata,
+		Ctx & { user: U },
+		InputSchemaFn,
+		InputSchema,
+		OutputSchema,
+		BindArgsSchemas,
+		ShapedErrors,
+		ThrowsValidationErrors,
+		false,
+		PreValidationCtx & { user: U }
+	>;
+};
+// The first signature again: `ReturnType<typeof createActionClients>` reads the last one.
+export function createActionClients<U extends object>(
+	helpers: SessionSource<U>,
+	options?: { base?: DefaultClient },
+): DefaultClients<U>;
+export function createActionClients<U extends object>(
+	helpers: SessionSource<U>,
+	options: { base?: unknown } = {},
+) {
+	// The middleware is the same whatever the client's types are; the signatures above carry them.
+	const base = options.base as DefaultClient | undefined;
+	return buildClients(helpers, base ?? createSafeActionClient());
 }

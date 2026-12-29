@@ -35,6 +35,18 @@ No table changes, so no migration. **One change needs action from some apps:** a
 - README notes on builds without env validation, and on the breached-password check: the
   built-in list stays short, and `haveIBeenPwned()` can be passed in `plugins`.
 
+No table changes, so no migration, and nothing an app has to edit.
+
+### Fixed
+
+- Plugins with their own tables work: the tables passed in `createAuth({ schema })` under the
+  plugin's model names (`organization`, `member`, `invitation`) now reach the database adapter.
+  Before, better-auth failed with "Drizzle schema mismatch". A plugin model that would be
+  stored in one of this package's tables makes `createAuth()` throw.
+- `createActionClients(helpers, { base })` accepts the app's own next-safe-action client,
+  `handleServerError` included, and the three clients keep its types (`parsedInput`, `ctx`,
+  `serverError`).
+
 ## [0.2.0]
 
 No table changes, so no migration. The test kit catches wirings it used to pass. An app wired
