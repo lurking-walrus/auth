@@ -71,4 +71,14 @@ describe("$Infer.Session", () => {
 		expectTypeOf<Plain["session"]>().toEqualTypeOf<Widened["session"]>();
 		expectTypeOf<Plain["session"]>().not.toHaveProperty("activeOrganizationId");
 	});
+
+	it("has twoFactorEnabled, from the package's own two-factor plugin", () => {
+		type All = SessionOf<Built[keyof Built]>;
+		type Plain = SessionOf<ReturnType<typeof without>>;
+		type Widened = SessionOf<ReturnType<typeof widened>>;
+		type Enabled = boolean | null | undefined;
+		expectTypeOf<Plain["user"]["twoFactorEnabled"]>().toEqualTypeOf<Enabled>();
+		expectTypeOf<All["user"]["twoFactorEnabled"]>().toEqualTypeOf<Enabled>();
+		expectTypeOf<Widened["user"]["twoFactorEnabled"]>().toEqualTypeOf<Enabled>();
+	});
 });

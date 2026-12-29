@@ -196,15 +196,20 @@ export function secretRefusal(options: Pick<CreateAuthOptions, "secret" | "secre
 
 /**
  * The plugins in the order they run: ours, the app's, then `nextCookies()`. The type lists the
- * app's first. better-auth reads the fields plugins add (`$Infer.Session`) from the start of the
- * list and stops at the first part whose length it can't know, which ours is.
+ * two-factor plugin and then the app's. better-auth reads the fields plugins add
+ * (`$Infer.Session`) from the start of the list and stops at the first part whose length it
+ * can't know, which the rest of ours is.
  */
 function appPluginsFirst<
 	Before extends BetterAuthPlugin,
 	const App extends BetterAuthPlugin[],
 	After extends BetterAuthPlugin,
 >(before: Before[], app: App, after: After[]) {
-	return [...before, ...app, ...after] as unknown as [...App, ...(Before | After)[]];
+	return [...before, ...app, ...after] as unknown as [
+		Extract<Before, { id: "two-factor" }>,
+		...App,
+		...(Before | After)[],
+	];
 }
 
 export { type AuthPolicy, authPolicyOf } from "./policy";
