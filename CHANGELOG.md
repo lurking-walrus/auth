@@ -6,36 +6,49 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-29
 
-No table changes, so no migration. **One change needs action from some apps:** a secret under
-32 characters is now refused.
+**Before upgrading:** `createAuth()` now refuses a secret under 32 characters. Check the length
+in every environment, including the placeholder a build or CI job uses. No table changes, so no
+migration.
 
-### Changed: what an app may have to do
+### Before upgrading: what an app may have to do
 
 - `createAuth()` throws when the secret it signs with (`secret`, or the first of `secrets`) is
-  under 32 characters. Before upgrading, check the length in every environment, including the
-  placeholder a build or CI job uses.
+  under 32 characters.
   - Build or CI placeholder: make it 32 characters or more. No data depends on it.
   - A real short secret: don't replace it, or every authenticator enrolment stops working.
-    Keep it as `secret` and add `secrets: [{ version: 1, value: <new, 32 or more> }]`. Everyone
-    signs in again with the same authenticator. See "Rotating the secret" in the README.
+    Rotate instead: keep it as `secret` and add
+    `secrets: [{ version: 1, value: <new, 32 or more> }]`. Everyone signs in again with the same
+    authenticator. See "Rotating the secret" in the README.
+- Code that reads `account.accessToken` or `account.refreshToken` from the table must use
+  `auth.api.getAccessToken` instead: both are now stored encrypted.
+- A client that keeps the session token itself, not as a cookie, must take the new one from the
+  change-password response.
+- A provider added through `plugins` whose plain tokens are an even number of hex characters
+  would be mistaken for ciphertext, so those people have to sign in with it again.
+
+### Changed
+
 - OAuth access and refresh tokens are now stored encrypted. Plain-text rows keep working and
-  are encrypted at the next sign-in or refresh, so there is nothing to run. Two cases need a
-  look: code that reads `account.accessToken` or `account.refreshToken` from the table must use
-  `auth.api.getAccessToken` instead; and a provider added through `plugins` whose plain tokens
-  are an even number of hex characters would be mistaken for ciphertext, so those people have
-  to sign in with it again.
-- Rolling back to an earlier version after this one leaves the encrypted tokens unreadable to
-  it until each person signs in with the provider again.
+  are encrypted at the next sign-in or refresh, so there is nothing to run. Rolling back to an
+  earlier version after this one leaves the encrypted tokens unreadable to it until each person
+  signs in with the provider again.
+- The server records `legalAcceptedAt` at an email sign-up. A value the client sends is
+  accepted and replaced, so installed apps that send one keep working.
+- `/update-user` (and `auth.api.updateUser`) answers 400 when asked to change
+  `legalAcceptedVersion` or `legalAcceptedAt`. Server code that writes the `user` row, such as
+  a screen that records new Terms, is not affected.
+- A password change signs out the account's other sessions, whatever `revokeOtherSessions`
+  says. The browser that made the change gets a new session cookie.
 
 ### Added
 
 - `secrets`: versioned secrets, so the secret can be rotated without breaking two-factor.
+- `defineAuthFlowSuite` checks the two rules above for the Terms fields and the password
+  change, so it can turn red for an app whose plugins undo them.
 - README notes on builds without env validation, and on the breached-password check: the
   built-in list stays short, and `haveIBeenPwned()` can be passed in `plugins`.
-
-No table changes, so no migration, and nothing an app has to edit.
 
 ### Fixed
 
@@ -46,23 +59,6 @@ No table changes, so no migration, and nothing an app has to edit.
 - `createActionClients(helpers, { base })` accepts the app's own next-safe-action client,
   `handleServerError` included, and the three clients keep its types (`parsedInput`, `ctx`,
   `serverError`).
-
-No table changes, so no migration. An app wired as the README shows needs no edit.
-
-### Changed
-
-- The server records `legalAcceptedAt` at an email sign-up. A value the client sends is
-  accepted and replaced, so installed apps that send one keep working.
-- `/update-user` (and `auth.api.updateUser`) answers 400 when asked to change
-  `legalAcceptedVersion` or `legalAcceptedAt`. Server code that writes the `user` row, such as
-  a screen that records new Terms, is not affected.
-- A password change signs out the account's other sessions, whatever `revokeOtherSessions`
-  says. The browser that made the change gets a new session cookie; a client that keeps the
-  token itself must take the new one from the response.
-
-### Added
-
-- `defineAuthFlowSuite` checks both, so it can turn red for an app whose plugins undo them.
 
 ## [0.2.0]
 
