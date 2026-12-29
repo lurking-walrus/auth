@@ -13,6 +13,7 @@
  *  - a social account links to an existing one only when both sides have a verified email;
  *  - rate limits are counted in the database, so they hold across Lambda instances;
  *  - a password reset signs out every other session;
+ *  - a provider's access and refresh tokens are stored encrypted with the auth secret;
  *  - two-factor sign-in (TOTP + backup codes), also after Google or Apple, required by
  *    default (`requireTwoFactor`, ADR-0030; two-factor.ts, two-factor-policy.ts).
  */
@@ -107,6 +108,9 @@ export function hardenedAuthOptions(options: {
 	return {
 		socialProviders: socialProvidersFrom(options.social),
 		account: {
+			// A row written before this was on stays readable: better-auth returns a value
+			// that isn't ciphertext as it is, and encrypts it at the next write.
+			encryptOAuthTokens: true,
 			accountLinking: {
 				enabled: true,
 				// Not "trusted": link only when the provider says the email is verified, and
