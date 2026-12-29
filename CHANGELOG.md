@@ -6,6 +6,35 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [Unreleased]
+
+No table changes, so no migration. **One change needs action from some apps:** a secret under
+32 characters is now refused.
+
+### Changed: what an app may have to do
+
+- `createAuth()` throws when the secret it signs with (`secret`, or the first of `secrets`) is
+  under 32 characters. Before upgrading, check the length in every environment, including the
+  placeholder a build or CI job uses.
+  - Build or CI placeholder: make it 32 characters or more. No data depends on it.
+  - A real short secret: don't replace it, or every authenticator enrolment stops working.
+    Keep it as `secret` and add `secrets: [{ version: 1, value: <new, 32 or more> }]`. Everyone
+    signs in again with the same authenticator. See "Rotating the secret" in the README.
+- OAuth access and refresh tokens are now stored encrypted. Plain-text rows keep working and
+  are encrypted at the next sign-in or refresh, so there is nothing to run. Two cases need a
+  look: code that reads `account.accessToken` or `account.refreshToken` from the table must use
+  `auth.api.getAccessToken` instead; and a provider added through `plugins` whose plain tokens
+  are an even number of hex characters would be mistaken for ciphertext, so those people have
+  to sign in with it again.
+- Rolling back to an earlier version after this one leaves the encrypted tokens unreadable to
+  it until each person signs in with the provider again.
+
+### Added
+
+- `secrets`: versioned secrets, so the secret can be rotated without breaking two-factor.
+- README notes on builds without env validation, and on the breached-password check: the
+  built-in list stays short, and `haveIBeenPwned()` can be passed in `plugins`.
+
 ## [0.2.0]
 
 No table changes, so no migration. The test kit catches wirings it used to pass. An app wired
