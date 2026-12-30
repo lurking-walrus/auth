@@ -6,6 +6,32 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.4.0] - 2026-12-30
+
+**Before upgrading:** the root entry point exports fewer names. No table changes, so no
+migration. `./client`, `./schema`, `./next` and `./testing` export the same names as before.
+
+### Removed from `@kornorg/auth`
+
+These are pieces `createAuth()` wires up itself. If your code imports one, this version stops
+compiling there.
+
+| Removed | Instead |
+| --- | --- |
+| `hardenedAuthOptions`, `PASSWORD_RESET_POLICY`, `socialProvidersFrom`, `AUTH_RATE_RULES`, `USER_ADDITIONAL_FIELDS`, `durationLabel`, `passwordPolicyRefusal` | `createAuth()` applies them |
+| `mobileAuth`, `expoOriginPlugin` | the `mobile` option of `createAuth()` |
+| `twoFactorPlugins`, `twoFactorGuard`, `twoFactorRequestRefusal`, `twoFactorRedirectFor`, `staleSignInRefusal`, `socialSecondFactor`, `isSocialSignInPath`, `isSocialCallbackPath`, `authenticatorLabel`, `FRESH_SIGN_IN_SECONDS`, `TWO_FACTOR_CHALLENGE_SECONDS`, `TWO_FACTOR_COOKIE_NAME` | `createAuth()` and its `requireTwoFactor` option |
+| `admitSignup`, `emailSignUpGate`, `redeemInviteOnCreate`, `inviteHashFromCreation`, `closedSignupMessage`, `CONSENT_MESSAGE`, `publicSignupOpen`, `socialSignUpGate`, `socialSignUpConsent`, `stampSocialSignUpConsent` | `createAuth()` and its `signupEnabled` and `legalVersion` options |
+| `generateInviteCode`, `hashInviteCode` | `newInvite()`, `inviteHashOf()` or `createInvite()` |
+| `accountDeletion`, `AccountDeletionOptions`, `hashedAccountId`, `totpKey`, `verifyTotp` | the `deleteAccountData` option of `createAuth()` |
+| `purgeAuthRows`, `PurgeTables`, `AUTH_EXPLICITLY_PURGED`, `AUTH_NOT_USER_DATA`, `cascadesFromUser`, `directUserColumn` | `createAuth()` purges; `defineAccountPurgeSuite` from `./testing` checks coverage |
+
+### Changed
+
+- `better-auth/next-js` is loaded by the first request of an instance that uses
+  `nextCookies()`, not when the package is imported. With `nextCookies: false` it is never
+  loaded by `@kornorg/auth`. Nothing to change.
+
 ## [0.3.2] - 2026-12-29
 
 No table changes, so no migration. Types only.

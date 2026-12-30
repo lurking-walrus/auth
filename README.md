@@ -58,6 +58,15 @@ Node 24 or later. ESM only.
 | `@kornorg/auth/next` | `createAuthHelpers()` (sessions, pages, JSON routes), `createActionClients()`, `toNextJsHandler` |
 | `@kornorg/auth/testing` | The test kit: test database, auth-flow suite, tenant-isolation suite, account-purge coverage |
 
+## What is public
+
+The names the five entry points export, the `createAuth()` options and the tables in
+`./schema`. Nothing else: a file inside `dist/`, the plugins and hooks `createAuth()` adds, and
+their order can change in any release. `src/public-api.test.ts` lists every exported name.
+
+While the version is 0.x, a minor release (0.4.0, 0.5.0) may remove or change a public name,
+and its CHANGELOG entry says what to do. A patch release does not. Pin the exact version.
+
 ## Wire it up
 
 ### 1. The schema
