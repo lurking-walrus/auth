@@ -27,7 +27,8 @@ name: Release
 #   Organization/user: lurking-walrus
 #   Repository:        auth
 #   Workflow filename: release.yml   (filename only, not a path)
-#   Environment:       (leave blank)
+#   Environment:       npm-release
+#   Allowed actions:   npm publish
 # The very first version of a new package may need to exist before a Trusted Publisher can
 # be attached to it; that first publish is the owner's step.
 #
@@ -213,6 +214,9 @@ jobs:
     needs: [check, build]
     if: needs.check.outputs.published == 'false'
     runs-on: ubuntu-latest
+    # A GitHub environment limited to `main`. npm's trusted publisher names it, so
+    # renaming it or this file stops publishing until npm is changed to match.
+    environment: npm-release
     permissions:
       id-token: write # required for npm trusted publishing (OIDC)
     steps:
@@ -228,9 +232,40 @@ jobs:
         with:
           name: package
 
+      # version-guard.yml asks this of a pull request; asked again here, of what npm has at the
+      # moment of publishing, which may be newer than what the pull request was checked against.
+      # `semver` is the copy that ships inside npm, so nothing is installed.
+      - name: Refuse a version that is not higher than every published one
+        id: order
+        env:
+          NAME: ${{ needs.check.outputs.name }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm view "$NAME" versions --json --prefer-online >published.json
+          # shellcheck disable=SC2016 # the ${} below is JavaScript's, not the shell's
+          NODE_PATH="$(npm root --global)/npm/node_modules" node -e '
+            const semver = require("semver");
+            const published = [require("./published.json")].flat();
+            const highest = semver.sort(published).at(-1);
+            const { VERSION } = process.env;
+            // Running this job again after it published has nothing left to do.
+            if (published.includes(VERSION)) {
+              require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");
+              console.log(`::notice::${VERSION} is already on npm; nothing to publish.`);
+              process.exit(0);
+            }
+            if (!semver.gt(VERSION, highest)) {
+              console.log(`::error::${VERSION} is not higher than ${highest}, the highest version on npm.`);
+              process.exit(1);
+            }
+            console.log(`${VERSION} is higher than ${highest}.`);
+          '
+
       # The name and version come from the check job, which ran no dependency code, and are
       # compared with what npm itself reads from the tarball.
       - name: Check the tarball
+        if: steps.order.outputs.skip != 'true'
         env:
           FILE: ${{ needs.build.outputs.file }}
           SHA256: ${{ needs.build.outputs.sha256 }}
@@ -249,30 +284,8 @@ jobs:
             console.log(`Publishing ${id}.`);
           '
 
-      # version-guard.yml asks this of a pull request; asked again here, of what npm has at the
-      # moment of publishing, which may be newer than what the pull request was checked against.
-      # `semver` is the copy that ships inside npm, so nothing is installed.
-      - name: Refuse a version that is not higher than every published one
-        env:
-          NAME: ${{ needs.check.outputs.name }}
-          VERSION: ${{ needs.check.outputs.version }}
-        run: |
-          set -euo pipefail
-          npm view "$NAME" versions --json --prefer-online >published.json
-          # shellcheck disable=SC2016 # the ${} below is JavaScript's, not the shell's
-          NODE_PATH="$(npm root --global)/npm/node_modules" node -e '
-            const semver = require("semver");
-            const published = [require("./published.json")].flat();
-            const highest = semver.sort(published).at(-1);
-            const { VERSION } = process.env;
-            if (!semver.gt(VERSION, highest)) {
-              console.log(`::error::${VERSION} is not higher than ${highest}, the highest version on npm.`);
-              process.exit(1);
-            }
-            console.log(`${VERSION} is higher than ${highest}.`);
-          '
-
       - name: Publish to npm
+        if: steps.order.outputs.skip != 'true'
         env:
           FILE: ${{ needs.build.outputs.file }}
         run: npm publish "./$FILE" --provenance --ignore-scripts
