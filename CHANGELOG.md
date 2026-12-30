@@ -6,7 +6,7 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-29
 
 No table changes, so no migration. Types only.
 
