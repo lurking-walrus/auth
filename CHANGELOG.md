@@ -6,6 +6,17 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.3.2] - 2026-12-29
+
+No table changes, so no migration. Types only.
+
+### Fixed
+
+- `typeof auth.$Infer.Session.user` has `twoFactorEnabled`, from the two-factor plugin
+  `createAuth()` always adds. The field is `boolean | null | undefined`. Two kinds of code stop
+  compiling: a value typed as that user but built without the field (a test fixture), and passing
+  the user where `twoFactorEnabled?: boolean` is expected (compare with `=== true` instead).
+
 ## [0.3.1] - 2026-12-29
 
 No table changes, so no migration. Types only.
