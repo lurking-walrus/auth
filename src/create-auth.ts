@@ -21,13 +21,13 @@
 import { type BetterAuthOptions, type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { nextCookies as nextCookiesPlugin } from "better-auth/next-js";
 import { accountDeletion, type DeletedAccount } from "./account-deletion";
 import { type PurgeTables, purgeAuthRows } from "./account-purge";
 import { serverSetFields, termsEditRefusal } from "./account-rules";
 import { type DatabaseSource, resolveDatabase } from "./database";
 import { hardenedAuthOptions, PASSWORD_RESET_POLICY, type SocialCredentials } from "./hardening";
 import { type MobileOptions, mobileAuth } from "./mobile";
+import { nextCookies as nextCookiesPlugin } from "./next-cookies";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordError } from "./password";
 import { pluginTableRefusal } from "./plugin-tables";
 import { recordAuthPolicy } from "./policy";
