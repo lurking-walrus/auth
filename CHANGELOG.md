@@ -12,9 +12,6 @@ No table changes, so no migration. Types only.
 
 ### Fixed
 
-- `typeof auth.$Infer.Session` has the fields that the app's `plugins` add, such as
-  `activeOrganizationId` from better-auth's `organization()`. This needs the list to have a
-  known length, as with plain better-auth: an array written in place, or one typed as a tuple.
 - `typeof auth.$Infer.Session.user` has `twoFactorEnabled`, from the two-factor plugin
   `createAuth()` always adds. The field is `boolean | null | undefined`. Two kinds of code stop
   compiling: a value typed as that user but built without the field (a test fixture), and passing
