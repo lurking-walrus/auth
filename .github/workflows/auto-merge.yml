@@ -1,0 +1,26 @@
+name: Auto-merge
+
+# Turns on GitHub auto-merge (squash) for every non-draft, same-repository PR
+# that Dependabot did not open. GitHub still holds the PR until main's required
+# status checks pass; a red check never merges. Fork PRs are never auto-merged,
+# and Dependabot PRs stay with dependabot-auto-merge.yml.
+# See lurking-walrus/gh-automation README, "auto-merge.yml".
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    uses: lurking-walrus/gh-automation/.github/workflows/auto-merge.yml@54108538dc0417b42b09d7ccb4ef1df6441c92b7 # main 2026-11-29 (automation App)
+    with:
+      # Merges to main here publish releases. Without the automation App token a
+      # merge would land with GITHUB_TOKEN and silently skip them, so fail and
+      # leave the PR for a hand merge instead.
+      require-token: true
+    secrets:
+      AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
