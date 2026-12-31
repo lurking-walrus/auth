@@ -25,6 +25,7 @@ import { accountDeletion, type DeletedAccount } from "./account-deletion";
 import { type PurgeTables, purgeAuthRows } from "./account-purge";
 import { serverSetFields, termsEditRefusal } from "./account-rules";
 import { type DatabaseSource, resolveDatabase } from "./database";
+import { googleRelayRefusal } from "./google-relay";
 import { hardenedAuthOptions, PASSWORD_RESET_POLICY, type SocialCredentials } from "./hardening";
 import { type MobileOptions, mobileAuth } from "./mobile";
 import { nextCookies as nextCookiesPlugin } from "./next-cookies";
@@ -221,6 +222,9 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 	if (!options.legalVersion) throw new Error("createAuth: `legalVersion` is required.");
 	const weakening = weakeningOption(options);
 	if (weakening) throw new Error(`createAuth: ${weakening}, so it is refused.`);
+	const relay = options.social?.google?.relay;
+	const badRelay = relay && googleRelayRefusal(relay);
+	if (badRelay) throw new Error(`createAuth: ${badRelay}.`);
 
 	const requireTwoFactor = options.requireTwoFactor ?? true;
 	const signupEnabled = options.signupEnabled ?? false;

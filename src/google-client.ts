@@ -1,0 +1,50 @@
+/**
+ * What a sign-in or sign-up page needs for Google, with no server imports: the body a sign-up
+ * sends, and what to say when Google sign-in comes back with an error.
+ */
+
+/** The `authClient.signIn.social()` body for creating an account with Google. */
+export function googleSignUpBody(input: {
+	/** The Terms version the page showed, after the person ticked its checkbox. */
+	legalVersion: string;
+	/** While sign-up is closed: the person's invitation code. */
+	inviteCode?: string;
+	/** Where to go once signed in. */
+	callbackURL: string;
+	/** Where Google's answer lands when it fails, with `?error=<code>`. */
+	errorCallbackURL: string;
+}) {
+	return {
+		provider: "google" as const,
+		requestSignUp: true,
+		additionalData: {
+			legalAcceptedVersion: input.legalVersion,
+			...(input.inviteCode ? { inviteCode: input.inviteCode } : {}),
+		},
+		callbackURL: input.callbackURL,
+		errorCallbackURL: input.errorCallbackURL,
+	};
+}
+
+const STARTED_OVER = "That Google sign-in expired or started somewhere else. Try again.";
+
+const MESSAGES: Record<string, string> = {
+	signup_disabled: "No account uses that Google address yet. Create one on the sign-up page.",
+	account_not_linked:
+		"An account already uses that email address. Sign in the way you did before, and verify your email.",
+	access_denied: "Google sign-in was cancelled.",
+	state_mismatch: STARTED_OVER,
+	state_not_found: STARTED_OVER,
+	email_not_found: "Google didn't share an email address, so you can't sign in with that account.",
+	"email_doesn't_match": "That Google account uses a different email address from this account.",
+	account_already_linked_to_different_user:
+		"That Google account is already connected to another account.",
+};
+
+/** The message for an `?error=` code on the error page, or null when there is none. */
+export function socialErrorMessage(code: string | null | undefined): string | null {
+	if (!code) return null;
+	return Object.hasOwn(MESSAGES, code)
+		? (MESSAGES[code] as string)
+		: "Google sign-in didn't work. Try again.";
+}

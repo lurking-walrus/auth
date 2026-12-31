@@ -6,6 +6,26 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.5.0] - 2026-12-30
+
+Continue with Google, for apps that use `createAuth()` and apps that call `betterAuth()`
+themselves. No table changes to the package's schema, so no migration, and nothing to change:
+without the new options an app behaves as before.
+
+### Added
+
+- `@kornorg/auth/google-button`: `GoogleButton`, to Google's branding rules (light, dark,
+  neutral). A client component with inline styles only.
+- `social.google.relay: { redirectURI, app }` in `createAuth()`: Google gets the fixed
+  `redirectURI`, and `state` in the authorization URL starts with `<app>~`, for a relay that
+  holds one OAuth client's one redirect address. Also covers `/link-social` and the
+  `@better-auth/expo` authorization proxy.
+- `@kornorg/auth/google`: `googleSignIn()` for a plain better-auth app, with the same rules:
+  a sign-in never creates an account, a sign-up needs the current Terms and passes
+  `isSignupAllowed`, the consent is recorded, linking needs a verified email on both sides.
+  It turns on `encryptOAuthTokens`: read provider tokens through better-auth, not the table.
+- `googleSignUpBody()` and `socialErrorMessage()` in `@kornorg/auth/client` (and the root).
+
 ## [0.4.0] - 2026-12-30
 
 **Before upgrading:** the root entry point exports fewer names. No table changes, so no
