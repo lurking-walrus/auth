@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuth } from "./create-auth";
 import { type GoogleSignInOptions, googleSignIn } from "./google";
 import { googleSignUpBody, socialErrorMessage } from "./google-client";
-import { CONSENT_MESSAGE, INVITE_REQUIRED_MESSAGE } from "./signup-invite";
+import { CONSENT_MESSAGE, INVITE_REFUSED_MESSAGE, INVITE_REQUIRED_MESSAGE } from "./signup-invite";
+import { createInvite } from "./signup-invite-store";
 import * as schema from "./test-fixtures/app-schema";
 import { createTestDb, type TestDb } from "./test-fixtures/db";
 import { CookieJar, nextClientAddress } from "./testing/http";
@@ -22,8 +23,8 @@ afterEach(() => {
 });
 
 /** Google's token endpoint; returns the bodies it was sent. */
-function stubGoogle() {
-	const claims = { sub: "google-1", email: EMAIL, email_verified: true, name: "Person" };
+function stubGoogle({ verified = true } = {}) {
+	const claims = { sub: "google-1", email: EMAIL, email_verified: verified, name: "Person" };
 	const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
 	const sent: URLSearchParams[] = [];
 	vi.stubGlobal("fetch", async (_url: unknown, init?: { body?: unknown }) => {
@@ -39,14 +40,23 @@ function stubGoogle() {
 }
 
 type Instance = { handler: (request: Request) => Promise<Response> };
-type Setup = { relay?: GoogleSignInOptions["relay"]; open?: boolean; legal?: string };
+type Setup = {
+	relay?: GoogleSignInOptions["relay"];
+	open?: boolean;
+	legal?: string;
+	verify?: boolean;
+	/** Collects the verification links the app emails. */
+	emails?: string[];
+};
 
 /** A plain better-auth app, wired the way the README says. */
-function plainApp(db: TestDb, { relay, open = true, legal = LEGAL }: Setup = {}) {
+function plainApp(db: TestDb, setup: Setup = {}) {
+	const { relay, open = true, legal = LEGAL, verify = true, emails = [] } = setup;
 	const google = googleSignIn({
 		clientId: "id",
 		clientSecret: "client-secret",
 		legalVersion: legal,
+		requireEmailVerification: verify,
 		relay,
 		isSignupAllowed: () => open,
 	});
@@ -55,7 +65,13 @@ function plainApp(db: TestDb, { relay, open = true, legal = LEGAL }: Setup = {})
 		secret: SECRET,
 		baseURL: BASE,
 		trustedOrigins: ["myapp://"],
-		emailAndPassword: { enabled: true },
+		emailAndPassword: { enabled: true, requireEmailVerification: verify },
+		emailVerification: {
+			sendOnSignIn: true,
+			sendVerificationEmail: async ({ url }) => {
+				emails.push(url);
+			},
+		},
 		socialProviders: google.socialProviders,
 		account: google.account,
 		user: { additionalFields: { ...google.userFields } },
@@ -63,7 +79,8 @@ function plainApp(db: TestDb, { relay, open = true, legal = LEGAL }: Setup = {})
 	});
 }
 
-function packageApp(db: TestDb, { relay, open = true, legal = LEGAL }: Setup = {}) {
+function packageApp(db: TestDb, setup: Setup = {}) {
+	const { relay, open = true, legal = LEGAL, verify, emails = [] } = setup;
 	return createAuth({
 		db,
 		secret: SECRET,
@@ -71,7 +88,10 @@ function packageApp(db: TestDb, { relay, open = true, legal = LEGAL }: Setup = {
 		legalVersion: legal,
 		signupEnabled: open,
 		requireTwoFactor: false,
-		sendEmail: async () => {},
+		requireEmailVerification: verify,
+		sendEmail: async ({ url }) => {
+			emails.push(url);
+		},
 		nextCookies: false,
 		plugins: [expo()],
 		social: { google: { clientId: "id", clientSecret: "client-secret", relay } },
@@ -169,10 +189,12 @@ describe.each([
 		const jar = new CookieJar();
 		const { state } = await start(build(db), jar, SIGN_UP);
 		const later = build(db, { legal: "2027-01-01" });
-		const response = await send(later, `/callback/google?code=abc&state=${state}`, jar);
-		expect(response.status).toBe(403);
-		expect(await response.json()).toMatchObject({ message: CONSENT_MESSAGE });
+		const landed = await callback(later, jar, state);
+		expect(landed.pathname).toBe("/sign-up");
+		expect(landed.searchParams.get("error")).toBe("terms_not_accepted");
+		expect(socialErrorMessage("terms_not_accepted")).toContain("Terms");
 		expect(await users(db)).toEqual([]);
+		expect(jar.has("session_token")).toBe(false);
 	});
 
 	it("keeps closed sign-up closed", async () => {
@@ -203,6 +225,41 @@ describe.each([
 			const linked = await db.select().from(schema.account);
 			expect(linked).toHaveLength(verified ? 1 : 0);
 		}
+	});
+
+	it.each([
+		["a sign-up", SIGN_UP],
+		["a later sign-in", SIGN_IN],
+	])("gives no session on %s while the address is unverified", async (name, body) => {
+		const db = await createTestDb();
+		stubGoogle({ verified: false });
+		const emails: string[] = [];
+		const auth = build(db, { emails });
+		if (body === SIGN_IN) await roundTrip(auth, new CookieJar(), SIGN_UP);
+		emails.length = 0;
+		const jar = new CookieJar();
+		const landed = await roundTrip(auth, jar, body);
+		expect(landed.searchParams.get("error"), name).toBe("email_not_verified");
+		expect(landed.pathname).toBe(body.errorCallbackURL);
+		expect(jar.has("session_token")).toBe(false);
+		expect(await db.select().from(schema.session)).toEqual([]);
+		expect(emails).toHaveLength(1);
+		expect(socialErrorMessage("email_not_verified")).toContain("verification link");
+
+		// Opening the emailed link lets the same Google account in.
+		const link = new URL(emails[0] ?? "");
+		await send(auth, `${link.pathname.replace("/api/auth", "")}${link.search}`, new CookieJar());
+		expect((await roundTrip(auth, jar, SIGN_IN)).pathname).toBe("/dashboard");
+		expect(jar.has("session_token")).toBe(true);
+	});
+
+	it("lets an unverified address in when the app doesn't require verification", async () => {
+		const db = await createTestDb();
+		stubGoogle({ verified: false });
+		const jar = new CookieJar();
+		const landed = await roundTrip(build(db, { verify: false }), jar, SIGN_UP);
+		expect(landed.pathname).toBe("/dashboard");
+		expect(jar.has("session_token")).toBe(true);
 	});
 
 	it("doesn't let /update-user change the consent", async () => {
@@ -283,10 +340,35 @@ describe.each([
 	});
 });
 
+describe("an invitation spent while the person was at Google", () => {
+	it("comes back to the sign-up page with a code", async () => {
+		const db = await createTestDb();
+		stubGoogle();
+		await db
+			.insert(schema.user)
+			.values({ id: "owner", name: "Owner", email: "owner@example.com", emailVerified: true });
+		const invite = await createInvite(db, { expiresAt: new Date(Date.now() + 60_000) });
+		const auth = packageApp(db, { open: false });
+		const jar = new CookieJar();
+		const { state } = await start(auth, jar, {
+			...SIGN_UP,
+			additionalData: { legalAcceptedVersion: LEGAL, inviteCode: invite.code },
+		});
+		await db.update(schema.signupInvite).set({ usedAt: new Date() });
+		const landed = await callback(auth, jar, state);
+		expect(landed.pathname).toBe("/sign-up");
+		expect(landed.searchParams.get("error")).toBe("invite_refused");
+		expect(socialErrorMessage("invite_refused")).toBe(INVITE_REFUSED_MESSAGE);
+		expect(await users(db)).toHaveLength(1);
+		expect(jar.has("session_token")).toBe(false);
+	});
+});
+
 describe("setup that is refused", () => {
 	const options = {
 		clientId: "id",
 		clientSecret: "secret",
+		requireEmailVerification: true,
 		legalVersion: LEGAL,
 		isSignupAllowed: () => true,
 	};
@@ -308,6 +390,12 @@ describe("setup that is refused", () => {
 	it("allows an http relay on localhost", () => {
 		const relay = { redirectURI: "http://localhost:8787/google", app: APP };
 		expect(() => googleSignIn({ ...options, relay })).not.toThrow();
+	});
+
+	it("needs a say on email verification", () => {
+		expect(() =>
+			googleSignIn({ ...options, requireEmailVerification: undefined as never }),
+		).toThrow("requireEmailVerification");
 	});
 
 	it("needs a sign-up switch", () => {

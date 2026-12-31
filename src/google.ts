@@ -1,10 +1,13 @@
 /**
  * `@kornorg/auth/google`: Continue with Google for an app that calls `betterAuth()` itself,
  * with the same rules `createAuth()` applies: a sign-in never creates an account, a sign-up
- * needs the current Terms and passes the app's own sign-up switch, and Google links to an
- * existing account only when both sides have a verified email.
+ * needs the current Terms and passes the app's own sign-up switch, Google links to an
+ * existing account only when both sides have a verified email, and the app says whether an
+ * unverified address gets a session.
  *
- *   const google = googleSignIn({ clientId, clientSecret, legalVersion, relay, isSignupAllowed });
+ *   const google = googleSignIn({
+ *     clientId, clientSecret, legalVersion, requireEmailVerification, relay, isSignupAllowed,
+ *   });
  *
  *   betterAuth({
  *     socialProviders: google.socialProviders,
@@ -29,6 +32,13 @@ export type GoogleSignInOptions = {
 	clientSecret: string | undefined;
 	/** The Terms version a Google sign-up must carry. */
 	legalVersion: string;
+	/**
+	 * Refuse a session while the account's email is unverified, as
+	 * `emailAndPassword.requireEmailVerification` does for a password: pass the same value.
+	 * With it on, set `emailVerification.sendVerificationEmail`, or nobody can verify.
+	 * Required, so the rule can't be dropped by leaving it out.
+	 */
+	requireEmailVerification: boolean;
 	/** Use the shared client's fixed redirect address. Leave out with the app's own client. */
 	relay?: GoogleRelay;
 	/**
@@ -49,9 +59,13 @@ type GooglePlugin = Pick<BetterAuthPlugin, "id" | "init" | "hooks">;
  */
 export function googleSignIn(options: GoogleSignInOptions) {
 	const { clientId, clientSecret, legalVersion, relay, isSignupAllowed } = options;
+	const { requireEmailVerification } = options;
 	if (!legalVersion) throw new Error("googleSignIn: `legalVersion` is required.");
 	if (typeof isSignupAllowed !== "function") {
 		throw new Error("googleSignIn: `isSignupAllowed` is required.");
+	}
+	if (typeof requireEmailVerification !== "boolean") {
+		throw new Error("googleSignIn: `requireEmailVerification` is required.");
 	}
 	const badRelay = relay && googleRelayRefusal(relay);
 	if (badRelay) throw new Error(`googleSignIn: ${badRelay}.`);
@@ -99,7 +113,10 @@ export function googleSignIn(options: GoogleSignInOptions) {
 		isSignupAllowed: async (invite) => (await isSignupAllowed(invite)) === true,
 	});
 
-	const google = socialProvidersFrom({ google: { clientId, clientSecret, relay } }).google;
+	const { google } = socialProvidersFrom(
+		{ google: { clientId, clientSecret, relay } },
+		requireEmailVerification,
+	);
 	return {
 		/** `{ google }`, or empty without both credentials. */
 		socialProviders: (google ? { google } : {}) satisfies BetterAuthOptions["socialProviders"],

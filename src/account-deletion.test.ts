@@ -59,6 +59,7 @@ let ip = 0;
 
 function build(db: TestDb, options?: AccountDeletionOptions) {
 	const hardening = hardenedAuthOptions({
+		requireEmailVerification: true,
 		database: db,
 		legalVersion: LEGAL,
 		signupEnabled: true,

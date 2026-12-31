@@ -16,6 +16,7 @@ const resetTokens: string[] = [];
 
 function build(db: TestDb, signupEnabled = false) {
 	const hardening = hardenedAuthOptions({
+		requireEmailVerification: true,
 		database: db,
 		legalVersion: LEGAL,
 		signupEnabled,

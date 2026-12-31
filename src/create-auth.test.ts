@@ -169,17 +169,20 @@ describe("durationLabel", () => {
 
 describe("socialProvidersFrom", () => {
 	it("registers a provider only with both its id and secret, never signing up by itself", () => {
-		expect(socialProvidersFrom({ google: { clientId: "id" } })).toEqual({});
-		const providers = socialProvidersFrom({
-			google: { clientId: "g", clientSecret: "gs" },
-			apple: { clientId: "a", clientSecret: "as" },
-			microsoft: { clientId: "m", clientSecret: "ms", tenantId: "contoso" },
-		});
+		expect(socialProvidersFrom({ google: { clientId: "id" } }, true)).toEqual({});
+		const providers = socialProvidersFrom(
+			{
+				google: { clientId: "g", clientSecret: "gs" },
+				apple: { clientId: "a", clientSecret: "as" },
+				microsoft: { clientId: "m", clientSecret: "ms", tenantId: "contoso" },
+			},
+			true,
+		);
 		expect(providers.google?.disableImplicitSignUp).toBe(true);
 		expect(providers.apple?.disableImplicitSignUp).toBe(true);
 		expect(providers.microsoft).toMatchObject({ disableImplicitSignUp: true, tenantId: "contoso" });
 		expect(
-			socialProvidersFrom({ microsoft: { clientId: "m", clientSecret: "ms" } }).microsoft,
+			socialProvidersFrom({ microsoft: { clientId: "m", clientSecret: "ms" } }, true).microsoft,
 		).not.toHaveProperty("tenantId");
 	});
 });

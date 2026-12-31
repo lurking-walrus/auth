@@ -65,6 +65,15 @@ export const INVITE_REFUSED_MESSAGE =
 	"That invitation can't be used. It may have expired, been used already, or been issued to a different email address.";
 export const CONSENT_MESSAGE = "You must accept the current Terms of Service and Privacy Policy.";
 
+/**
+ * The `code` of the two refusals made when the account is about to be created. better-auth
+ * sends an error that has one from `/callback/:provider` to `errorCallbackURL` as
+ * `?error=<code>`; without one the browser is left on the JSON. `socialErrorMessage()` knows
+ * both.
+ */
+export const CONSENT_CODE = "terms_not_accepted";
+export const INVITE_REFUSED_CODE = "invite_refused";
+
 type Ctx = { path?: string; body?: unknown } | null | undefined;
 
 /** The invitation hash a user-creation request carries, from the one place each door puts it. */
@@ -129,7 +138,10 @@ export function redeemInviteOnCreate<R>(options: {
 		);
 		const email = typeof data.email === "string" ? data.email.trim().toLowerCase() : "";
 		if (!hash || !email || !(await options.store.redeem(hash, email))) {
-			throw new APIError("FORBIDDEN", { message: INVITE_REFUSED_MESSAGE });
+			throw new APIError("FORBIDDEN", {
+				code: INVITE_REFUSED_CODE,
+				message: INVITE_REFUSED_MESSAGE,
+			});
 		}
 		return stamped;
 	};
