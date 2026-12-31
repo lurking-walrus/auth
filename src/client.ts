@@ -15,6 +15,7 @@ export {
 	sessionIsFresh,
 } from "./account-deletion-rules";
 export { TWO_FACTOR_REQUIRED_ERROR, TWO_FACTOR_SETUP_PATH } from "./api-contract";
+export { googleSignUpBody, socialErrorMessage } from "./google-client";
 export {
 	MAX_PASSWORD_LENGTH,
 	MIN_PASSWORD_LENGTH,

@@ -39,7 +39,7 @@ What every app gets, with nothing to turn on:
 ```bash
 pnpm add --save-exact @kornorg/auth
 pnpm add better-auth drizzle-orm zod     # peers, if not already there
-pnpm add next next-safe-action react     # peers of @kornorg/auth/next only
+pnpm add next next-safe-action react     # peers of @kornorg/auth/next; react also of ./google-button
 pnpm add -D vitest @electric-sql/pglite drizzle-kit                # for the test kit
 ```
 
@@ -55,12 +55,14 @@ Node 24 or later. ESM only.
 | `@kornorg/auth` | `createAuth()`, password policy, roles, ownership helpers, invitations, account deletion, errors |
 | `@kornorg/auth/client` | The browser-safe rules: password policy and Zod schemas, invite-code tidying, roles, two-factor page helpers, deletion rules |
 | `@kornorg/auth/schema` | The Drizzle tables, for the app to re-export from its own schema |
+| `@kornorg/auth/google` | `googleSignIn()`: [Google sign-in](#continue-with-google) for an app that calls `betterAuth()` itself |
+| `@kornorg/auth/google-button` | `GoogleButton`, the "Continue with Google" button (React) |
 | `@kornorg/auth/next` | `createAuthHelpers()` (sessions, pages, JSON routes), `createActionClients()`, `toNextJsHandler` |
 | `@kornorg/auth/testing` | The test kit: test database, auth-flow suite, tenant-isolation suite, account-purge coverage |
 
 ## What is public
 
-The names the five entry points export, the `createAuth()` options and the tables in
+The names the seven entry points export, the `createAuth()` options and the tables in
 `./schema`. Nothing else: a file inside `dist/`, the plugins and hooks `createAuth()` adds, and
 their order can change in any release. `src/public-api.test.ts` lists every exported name.
 
@@ -153,7 +155,7 @@ The package reads no environment variables: everything comes in as an option.
 | `signupEnabled` | `false` | Anyone may sign up without an invitation |
 | `requireTwoFactor` | `true` | Every account needs an authenticator before using the app |
 | `requireEmailVerification` | `true` | A password sign-in waits for a verified email |
-| `social` | none | `google`, `apple`, `microsoft` (`tenantId` optional), each on only with id and secret |
+| `social` | none | `google` (`relay` optional), `apple`, `microsoft` (`tenantId` optional), each on only with id and secret |
 | `deleteAccountData` | none | The app's cleanup before the auth rows go; throw to stop |
 | `trustedOrigins` | none | Origins trusted on top of `baseURL` |
 | `mobile` | none | `{ appScheme, development }` for an Expo app |
@@ -309,6 +311,121 @@ A plugin model that would be stored in one of the package's tables is refused. A
 
 An invite script imports `newInvite()` (a code and the hash to store) or `createInvite(db, …)`;
 a role script imports `ROLES`. The template's scripts repeated these lines by hand.
+
+## Continue with Google
+
+Google signs a person in from the sign-in page and creates an account only from the sign-up
+page, after its Terms checkbox. A social account links to an existing one only when both sides
+have a verified email.
+
+### The buttons
+
+```tsx
+"use client";
+import { GoogleButton } from "@kornorg/auth/google-button";
+import { googleSignUpBody, socialErrorMessage } from "@kornorg/auth/client";
+
+// Sign-in page
+<GoogleButton
+	mode="sign-in"
+	onClick={() =>
+		authClient.signIn.social({
+			provider: "google",
+			callbackURL: "/dashboard",
+			errorCallbackURL: "/sign-in",
+		})
+	}
+/>
+
+// Sign-up page, enabled once the Terms checkbox is ticked
+<GoogleButton
+	mode="sign-up"
+	disabled={!accepted}
+	onClick={() =>
+		authClient.signIn.social(
+			googleSignUpBody({
+				legalVersion: LEGAL_VERSION,
+				inviteCode, // only while sign-up is closed
+				callbackURL: "/dashboard",
+				errorCallbackURL: "/sign-up",
+			}),
+		)
+	}
+/>
+```
+
+Both pages show `socialErrorMessage(searchParams.get("error"))` when it isn't null, and the
+`error.message` that `signIn.social()` returns when the server refuses before Google (Terms,
+closed sign-up). If the Terms version changes, or an invitation is spent, while the person is
+at Google, the callback answers 403 with the reason as JSON.
+
+`GoogleButton` takes `mode`, `onClick`, `disabled`, `theme` (`light`, `dark`, `neutral`),
+`label` (Google's three texts), `className` and `style` (layout only). It uses inline styles, so
+a Content-Security-Policy needs `style-src 'unsafe-inline'`; a nonce does not cover a `style`
+attribute.
+
+### With `createAuth()`
+
+```ts
+createAuth({
+	// ...
+	social: {
+		google: {
+			clientId: env.GOOGLE_CLIENT_ID,
+			clientSecret: env.GOOGLE_CLIENT_SECRET,
+			// Only with the shared client. Leave out with the app's own.
+			relay: { redirectURI: env.GOOGLE_RELAY_URI, app: new URL(env.APP_URL).host },
+		},
+	},
+});
+```
+
+### With `betterAuth()`
+
+```ts
+import { googleSignIn } from "@kornorg/auth/google";
+
+const google = googleSignIn({
+	clientId: env.GOOGLE_CLIENT_ID,
+	clientSecret: env.GOOGLE_CLIENT_SECRET,
+	legalVersion: LEGAL_VERSION,
+	// relay: { redirectURI: env.GOOGLE_RELAY_URI, app: "app.example.com" },
+	isSignupAllowed: () => false, // () => true for an app anyone may join
+});
+
+export const auth = betterAuth({
+	// ...
+	socialProviders: google.socialProviders,
+	account: google.account,
+	user: { additionalFields: { ...google.userFields } },
+	plugins: [...google.plugins, nextCookies()],
+});
+```
+
+The app's user table needs the two columns `legalAcceptedVersion` (text) and `legalAcceptedAt`
+(timestamp), as in `@kornorg/auth/schema`; add them with a migration. The instance refuses to
+start when `userFields` is missing. The hook that stamps them, or refuses the account, comes
+with `plugins` and runs beside the app's own `databaseHooks`.
+
+- `isSignupAllowed(inviteCode)` is asked before the person goes to Google. It only admits: an
+  app with single-use invitations spends them itself.
+- The hook applies to every account created at `/callback/:provider`. Another social provider
+  in the same app needs `disableImplicitSignUp` and the same `googleSignUpBody()` shape.
+- `/update-user` can no longer change the two consent fields.
+- better-auth's `oneTap` creates accounts on a route these checks don't cover: don't add it.
+
+### The relay
+
+Google's console allows no wildcard redirect addresses, so apps sharing one client send Google
+one fixed address. With `relay`, `redirectURI` goes in both the authorization and the token
+request, and `state` in the URL is `<app>~<state>`. The relay removes the `<app>~` prefix and
+redirects to `https://<app>/api/auth/callback/google` with the rest of the query unchanged.
+better-auth's stored state, cookie and PKCE verifier are untouched.
+
+- `app` is the public host only: no scheme, port or path. `redirectURI` must be https
+  (http on localhost).
+- The app must serve better-auth at `/api/auth`, the default.
+- Don't combine it with better-auth's `oAuthProxy`, which rewrites the same two values.
 
 ## Run the test kit
 

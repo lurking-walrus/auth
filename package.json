@@ -1,6 +1,6 @@
 {
   "name": "@kornorg/auth",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Sign-in and permissions for Lurking Walrus Next.js apps: better-auth with closed sign-up, invitations, Terms consent, two-factor, ownership, roles and account deletion.",
   "license": "MIT",
   "repository": {
@@ -53,6 +53,16 @@
       "import": "./dist/testing.mjs",
       "default": "./dist/testing.mjs"
     },
+    "./google": {
+      "types": "./dist/google.d.ts",
+      "import": "./dist/google.mjs",
+      "default": "./dist/google.mjs"
+    },
+    "./google-button": {
+      "types": "./dist/google-button.d.ts",
+      "import": "./dist/google-button.mjs",
+      "default": "./dist/google-button.mjs"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",
@@ -102,10 +112,12 @@
     }
   },
   "devDependencies": {
+    "@better-auth/expo": "^1.7.32",
     "@biomejs/biome": "^2.6.9",
     "@electric-sql/pglite": "0.6.4",
     "@types/node": "^26",
     "@types/react": "^19",
+    "@types/react-dom": "^19.3.0",
     "better-auth": "^1.7.29",
     "drizzle-kit": "^0.31.11",
     "drizzle-orm": "^0.45.4",

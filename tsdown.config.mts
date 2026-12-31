@@ -7,6 +7,8 @@ export default defineConfig({
 		schema: "src/schema.ts",
 		next: "src/next.ts",
 		testing: "src/testing.ts",
+		google: "src/google.ts",
+		"google-button": "src/google-button.ts",
 	},
 	format: ["esm"],
 	platform: "node",

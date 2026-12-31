@@ -42,7 +42,7 @@ const CLIENT = `
 	ACCOUNT_DELETION_PATH AccountDeletionFacts AccountDeletionRequest DELETE_CONFIRMATION_WORD
 	DeletionRefusal INVITE_CODE_ALPHABET INVITE_CODE_LENGTH MAX_PASSWORD_LENGTH MIN_PASSWORD_LENGTH
 	REAUTH_FRESH_SECONDS REQUIRE_COMPOSITION ROLES ROLE_REQUIRED_MESSAGE Role STRENGTH_LABELS
-	SignUpInput TWO_FACTOR_PAGE TWO_FACTOR_REQUIRED_ERROR TWO_FACTOR_REQUIRED_MESSAGE
+	SignUpInput googleSignUpBody socialErrorMessage TWO_FACTOR_PAGE TWO_FACTOR_REQUIRED_ERROR TWO_FACTOR_REQUIRED_MESSAGE
 	TWO_FACTOR_SETUP_PAGE TWO_FACTOR_SETUP_PATH challengeIsOver deletionRequestRefusal hasRole
 	isRole needsTwoFactorSetup normalizeInviteCode passwordError passwordSchema passwordScore
 	roleOf safeNextPath sessionIsFresh signUpSchema totpSecretFromUri twoFactorErrorMessage
@@ -52,7 +52,7 @@ const CLIENT = `
 const PUBLIC: Record<string, string> = {
 	".": `${CLIENT}
 		ACCOUNT_DELETION_ERROR AccountDeletionBlockedError Auth AuthDatabase AuthEmail AuthPolicy
-		AuthSchema CreateAuthOptions DatabaseSource DeletedAccount INVITE_DEFAULT_DAYS
+		AuthSchema CreateAuthOptions DatabaseSource DeletedAccount GoogleRelay INVITE_DEFAULT_DAYS
 		INVITE_MAX_DAYS INVITE_REFUSED_MESSAGE INVITE_REQUIRED_MESSAGE InviteStore MobileOptions
 		NotOwnedError OwnedRef OwnedTable SocialCredentials allTables assertOwnedRefs authPolicyOf
 		createAuth createDatabaseInviteStore createInvite hasPasswordLogin inviteHashOf listInvites
@@ -72,6 +72,8 @@ const PUBLIC: Record<string, string> = {
 		discoverActions discoverRoutes insertUser leaks nextClientAddress rowsNaming secretOfTotpUri
 		totp
 	`,
+	"./google": "GoogleRelay GoogleSignInOptions googleSignIn",
+	"./google-button": "GoogleButton GoogleButtonProps",
 };
 
 const file = (entry: string) => join(SRC, entry === "." ? "index.ts" : `${entry.slice(2)}.ts`);

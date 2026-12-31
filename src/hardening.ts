@@ -20,6 +20,7 @@
 import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { getOAuthState } from "better-auth/api";
 import type { DatabaseSource } from "./database";
+import { type GoogleRelay, googleRelayPlugin } from "./google-relay";
 import { AUTH_RATE_RULES } from "./rate-rules";
 import type { signupInvite, user } from "./schema";
 import { publicSignupOpen } from "./signup";
@@ -29,7 +30,8 @@ import { socialSignUpGate, stampSocialSignUpConsent } from "./social-sign-up-gat
 import { authenticatorLabel, twoFactorPlugins } from "./two-factor";
 
 export type SocialCredentials = {
-	google?: { clientId?: string; clientSecret?: string };
+	/** `relay` sends Google to a fixed redirect address instead of the app's own (README). */
+	google?: { clientId?: string; clientSecret?: string; relay?: GoogleRelay };
 	apple?: { clientId?: string; clientSecret?: string };
 	/** Microsoft Entra ID. `tenantId` defaults to better-auth's "common". */
 	microsoft?: { clientId?: string; clientSecret?: string; tenantId?: string };
@@ -47,6 +49,7 @@ export function socialProvidersFrom(credentials: SocialCredentials) {
 						disableImplicitSignUp: true,
 						// The person may be signed in to several Google accounts; let them choose.
 						prompt: "select_account" as const,
+						...(google.relay ? { redirectURI: google.relay.redirectURI } : {}),
 					},
 				}
 			: {}),
@@ -80,6 +83,21 @@ export function socialProvidersFrom(credentials: SocialCredentials) {
  */
 export const PASSWORD_RESET_POLICY = { revokeSessionsOnPasswordReset: true } as const;
 
+/** Spread into `account`, here and in ./google.ts. */
+export const ACCOUNT_HARDENING = {
+	// A row written before this was on stays readable: better-auth returns a value
+	// that isn't ciphertext as it is, and encrypts it at the next write.
+	encryptOAuthTokens: true,
+	accountLinking: {
+		enabled: true,
+		// Not "trusted": link only when the provider says the email is verified, and
+		// the existing account has verified its own (blocks account pre-hijacking).
+		trustedProviders: [] as string[],
+		requireLocalEmailVerified: true,
+		allowDifferentEmails: false,
+	},
+};
+
 export function hardenedAuthOptions(options: {
 	database: DatabaseSource;
 	legalVersion: string;
@@ -107,19 +125,7 @@ export function hardenedAuthOptions(options: {
 
 	return {
 		socialProviders: socialProvidersFrom(options.social),
-		account: {
-			// A row written before this was on stays readable: better-auth returns a value
-			// that isn't ciphertext as it is, and encrypts it at the next write.
-			encryptOAuthTokens: true,
-			accountLinking: {
-				enabled: true,
-				// Not "trusted": link only when the provider says the email is verified, and
-				// the existing account has verified its own (blocks account pre-hijacking).
-				trustedProviders: [] as string[],
-				requireLocalEmailVerified: true,
-				allowDifferentEmails: false,
-			},
-		},
+		account: ACCOUNT_HARDENING,
 		databaseHooks: {
 			user: {
 				create: {
@@ -140,6 +146,7 @@ export function hardenedAuthOptions(options: {
 		plugins: [
 			emailSignUpGate({ legalVersion: options.legalVersion, admit }),
 			socialSignUpGate({ legalVersion: options.legalVersion, isSignupAllowed: admit }),
+			...(options.social.google?.relay ? [googleRelayPlugin(options.social.google.relay)] : []),
 			...twoFactorPlugins({
 				issuer: authenticatorLabel(options.appUrl),
 				required: options.requireTwoFactor,

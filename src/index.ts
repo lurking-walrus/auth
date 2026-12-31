@@ -23,6 +23,7 @@ export {
 	createAuth,
 } from "./create-auth";
 export type { AuthDatabase, DatabaseSource } from "./database";
+export type { GoogleRelay } from "./google-relay";
 export type { SocialCredentials } from "./hardening";
 export type { MobileOptions } from "./mobile";
 export {

@@ -18,6 +18,10 @@ for (const name of readdirSync(dist)) {
 	const fixed = source.replace(/from "(\.\/[^"]+)\.mjs"/g, 'from "$1.js"');
 	if (fixed !== source) writeFileSync(path, fixed);
 }
+// The button is a client component: without the directive a server page can't render it.
+if (!readFileSync(join(dist, "google-button.mjs"), "utf8").startsWith('"use client";')) {
+	throw new Error('postbuild: dist/google-button.mjs lost its "use client" directive.');
+}
 if (!existsSync(join(dist, "index.d.ts"))) {
 	throw new Error("postbuild: dist/index.d.ts is missing.");
 }
