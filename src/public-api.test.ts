@@ -46,7 +46,9 @@ const CLIENT = `
 	TWO_FACTOR_SETUP_PAGE TWO_FACTOR_SETUP_PATH challengeIsOver deletionRequestRefusal hasRole
 	isRole needsTwoFactorSetup normalizeInviteCode passwordError passwordSchema passwordScore
 	roleOf safeNextPath sessionIsFresh signUpSchema totpSecretFromUri twoFactorErrorMessage
-	twoFactorIsOn
+	twoFactorIsOn PendingSignInMethod SIGN_IN_METHODS_PATH SIGN_IN_METHOD_ERROR
+	SIGN_IN_METHOD_MESSAGE SignInMethodResult SignInMethods SignInMethodsClientOptions
+	signInMethodsClient
 `;
 
 const PUBLIC: Record<string, string> = {
@@ -72,8 +74,13 @@ const PUBLIC: Record<string, string> = {
 		discoverActions discoverRoutes insertUser leaks nextClientAddress rowsNaming secretOfTotpUri
 		totp
 	`,
-	"./google": "GoogleRelay GoogleSignInOptions googleSignIn",
+	"./google":
+		"GoogleRelay GoogleSignInOptions SignInMethodsOptions googleSignIn signInMethodsWiringProblems",
 	"./google-button": "GoogleButton GoogleButtonProps",
+	"./sign-in-methods": `
+		ConnectPrompt ConnectPromptProps SignInMethods SignInMethodsClassNames SignInMethodsProps
+		connectPromptMessage usePendingSignInMethod
+	`,
 };
 
 const file = (entry: string) => join(SRC, entry === "." ? "index.ts" : `${entry.slice(2)}.ts`);

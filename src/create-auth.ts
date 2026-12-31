@@ -27,6 +27,7 @@ import { serverSetFields, termsEditRefusal } from "./account-rules";
 import { type DatabaseSource, resolveDatabase } from "./database";
 import { googleRelayRefusal } from "./google-relay";
 import { hardenedAuthOptions, PASSWORD_RESET_POLICY, type SocialCredentials } from "./hardening";
+import { type SignInMethodsOptions, signInMethods } from "./link-accounts";
 import { type MobileOptions, mobileAuth } from "./mobile";
 import { nextCookies as nextCookiesPlugin } from "./next-cookies";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordError } from "./password";
@@ -85,6 +86,8 @@ export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	requireEmailVerification?: boolean;
 	/** Google, Apple and Microsoft, each registered only when both its id and secret are set. */
 	social?: SocialCredentials;
+	/** The app's own recent sign-in or password check for connecting sign-in methods. */
+	signInMethods?: Pick<SignInMethodsOptions, "isRecentSignIn" | "checkPassword">;
 	/** Sends the reset-password and email-verification messages. */
 	sendEmail: (email: AuthEmail) => Promise<void>;
 	/**
@@ -136,6 +139,7 @@ const PASSWORD_FIELDS: Record<string, "password" | "newPassword"> = {
 	"/sign-up/email": "password",
 	"/reset-password": "newPassword",
 	"/change-password": "newPassword",
+	"/sign-in-methods/password": "newPassword",
 };
 
 /**
@@ -340,6 +344,9 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 		plugins: appPluginsFirst(
 			[
 				...hardening.plugins,
+				// Connecting and disconnecting sign-in methods (./link-accounts.ts). After the
+				// relay, which it wraps.
+				signInMethods(options.signInMethods),
 				// Settings, Security, Delete account (ADR-0031): the app's data first, then every auth row.
 				accountDeletion({
 					deleteAccountData: async (account) => {

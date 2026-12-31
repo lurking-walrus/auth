@@ -9,6 +9,7 @@ export default defineConfig({
 		testing: "src/testing.ts",
 		google: "src/google.ts",
 		"google-button": "src/google-button.ts",
+		"sign-in-methods": "src/sign-in-methods.ts",
 	},
 	format: ["esm"],
 	platform: "node",

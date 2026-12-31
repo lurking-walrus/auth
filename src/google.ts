@@ -21,10 +21,12 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { serverSetFields, termsEditRefusal } from "./account-rules";
 import { type GoogleRelay, googleRelayPlugin, googleRelayRefusal } from "./google-relay";
 import { ACCOUNT_HARDENING, socialProvidersFrom } from "./hardening";
+import { type SignInMethodsOptions, signInMethods } from "./link-accounts";
 import { socialSignUpGate, stampSocialSignUpConsent } from "./social-sign-up-gate";
 import { USER_ADDITIONAL_FIELDS } from "./user-fields";
 
-export type { GoogleRelay };
+export { signInMethodsWiringProblems } from "./link-accounts";
+export type { GoogleRelay, SignInMethodsOptions };
 
 export type GoogleSignInOptions = {
 	/** Google is registered only when both the id and the secret are set. */
@@ -47,9 +49,11 @@ export type GoogleSignInOptions = {
 	 * page sent. Required, so a closed app can't be opened by leaving it out.
 	 */
 	isSignupAllowed: (inviteCode?: unknown) => boolean | Promise<boolean>;
+	/** The app's own rules for connecting sign-in methods. */
+	signInMethods?: SignInMethodsOptions;
 };
 
-/** A plugin as far as an app's `$Infer` types care: it adds no fields and no endpoints. */
+/** A plugin as far as an app's `$Infer` types care: it adds no fields. */
 type GooglePlugin = Pick<BetterAuthPlugin, "id" | "init" | "hooks">;
 
 /**
@@ -127,6 +131,11 @@ export function googleSignIn(options: GoogleSignInOptions) {
 			legalAcceptedVersion: USER_ADDITIONAL_FIELDS.legalAcceptedVersion,
 			legalAcceptedAt: USER_ADDITIONAL_FIELDS.legalAcceptedAt,
 		},
-		plugins: [gate, guard] as [GooglePlugin, GooglePlugin],
+		/** The Terms and sign-up checks, and connecting sign-in methods (`/sign-in-methods`). */
+		plugins: [gate, guard, signInMethods(options.signInMethods)] as [
+			GooglePlugin,
+			GooglePlugin,
+			ReturnType<typeof signInMethods>,
+		],
 	};
 }
