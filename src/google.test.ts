@@ -236,7 +236,7 @@ describe.each([
 		for (const body of [SIGN_IN, SIGN_UP]) {
 			const { url, state } = await start(auth, jar, body);
 			expect(url.searchParams.get("redirect_uri")).toBe(RELAY.redirectURI);
-			expect(state).toMatch(new RegExp(`^${APP}~[\\w-]{32}$`));
+			expect(state.split("~")).toEqual([APP, expect.stringMatching(/^[\w-]{32}$/)]);
 		}
 		const landed = await roundTrip(auth, jar, SIGN_UP);
 		expect(landed.pathname).toBe("/dashboard");
