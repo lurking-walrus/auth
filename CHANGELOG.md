@@ -6,6 +6,16 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.8.0] - 2026-12-31
+
+Nothing to change unless you pass `relay`. No behavior or table changes, so no migration.
+
+### Deprecated
+
+- The Google `relay` option of `createAuth()` and `googleSignIn()`, and the `GoogleRelay` type.
+  Give each app its own Google client and leave `relay` out. It still works, and will be
+  removed in a later version.
+
 ## [0.7.0] - 2026-12-30
 
 Someone with a password account can connect Google to it. No table changes, so no migration.

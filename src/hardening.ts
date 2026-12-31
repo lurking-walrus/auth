@@ -30,7 +30,7 @@ import { socialSignUpGate, stampSocialSignUpConsent } from "./social-sign-up-gat
 import { authenticatorLabel, twoFactorPlugins } from "./two-factor";
 
 export type SocialCredentials = {
-	/** `relay` sends Google to a fixed redirect address instead of the app's own (README). */
+	/** `relay` is deprecated: give each app its own Google client (README). */
 	google?: { clientId?: string; clientSecret?: string; relay?: GoogleRelay };
 	apple?: { clientId?: string; clientSecret?: string };
 	/** Microsoft Entra ID. `tenantId` defaults to better-auth's "common". */

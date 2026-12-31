@@ -41,7 +41,7 @@ export type GoogleSignInOptions = {
 	 * Required, so the rule can't be dropped by leaving it out.
 	 */
 	requireEmailVerification: boolean;
-	/** Use the shared client's fixed redirect address. Leave out with the app's own client. */
+	/** @deprecated Give each app its own Google client and leave this out (README). */
 	relay?: GoogleRelay;
 	/**
 	 * Whether this sign-up may go ahead: `() => true` for an app anyone may join,
