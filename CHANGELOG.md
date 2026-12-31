@@ -6,6 +6,17 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.8.1] - 2026-12-31
+
+Nothing to change. No table changes, so no migration.
+
+### Fixed
+
+- `safeNextPath()` now parses the path the way a browser does before accepting it, so a value
+  that only looks like a path on your site falls back to the default. The returned path is the
+  parsed form (a space comes back as `%20`). The two-factor redirect and
+  `requireSession()`'s `next` use it.
+
 ## [0.8.0] - 2026-12-31
 
 Nothing to change unless you pass `relay`. No behavior or table changes, so no migration.

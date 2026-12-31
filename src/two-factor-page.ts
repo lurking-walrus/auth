@@ -5,11 +5,23 @@
 export const TWO_FACTOR_PAGE = "/two-factor";
 export { TWO_FACTOR_SETUP_PATH as TWO_FACTOR_SETUP_PAGE } from "./api-contract";
 
-/** A same-origin path, or the dashboard: "//host" and "/\\host" would leave the site. */
+const ANY_ORIGIN = "http://same-origin.invalid";
+
+/**
+ * The path to continue to after signing in: a path on this site, or the fallback. Parsed the
+ * way a browser parses it, which drops tabs and newlines and reads "\\" as "/", so checking
+ * the first characters is not enough.
+ */
 export function safeNextPath(next: string | null | undefined, fallback = "/dashboard"): string {
-	return next?.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")
-		? next
-		: fallback;
+	if (!next?.startsWith("/")) return fallback;
+	try {
+		const url = new URL(next, ANY_ORIGIN);
+		const path = `${url.pathname}${url.search}${url.hash}`;
+		// "/.//host" resolves to the path "//host", which would leave the site when used.
+		return url.origin === ANY_ORIGIN && !path.startsWith("//") ? path : fallback;
+	} catch {
+		return fallback;
+	}
 }
 
 /** The base32 secret in an `otpauth://` URI, grouped in fours for typing in by hand. */
