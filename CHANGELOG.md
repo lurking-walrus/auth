@@ -6,6 +6,21 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.9.0] - 2026-12-31
+
+Nothing changes unless you use the new entry points, and no table changes for an app that
+doesn't. An app that moves the template's CLI tables to `@kornorg/auth/cli/schema` has nothing
+to migrate: names, columns and indexes are the same.
+
+### Added
+
+- `@kornorg/auth/cli`: the server half of command-line sign-in for a CLI built on cli-kit.
+  `createCliAuth()` gives the approval decision, the token and revoke endpoints, the bearer
+  check (`authenticate()`, `withCliBearer()`) and the signed-in devices.
+- `@kornorg/auth/cli/schema`: the `cli_session` and `cli_auth_code` tables.
+- `defineCliAuthSuite` in `./testing`: proves through your own routes that another account's,
+  an expired, a revoked, a replaced and a deleted account's token are refused.
+
 ## [0.8.1] - 2026-12-31
 
 Nothing to change. No table changes, so no migration.

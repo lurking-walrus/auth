@@ -5,6 +5,8 @@ export default defineConfig({
 		index: "src/index.ts",
 		client: "src/client.ts",
 		schema: "src/schema.ts",
+		cli: "src/cli.ts",
+		"cli-schema": "src/cli-schema.ts",
 		next: "src/next.ts",
 		testing: "src/testing.ts",
 		google: "src/google.ts",

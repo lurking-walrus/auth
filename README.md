@@ -60,11 +60,13 @@ Node 24 or later. ESM only.
 | `@kornorg/auth/google-button` | `GoogleButton`, the "Continue with Google" button (React) |
 | `@kornorg/auth/sign-in-methods` | [`ConnectPrompt` and `SignInMethods`](#connect-google-to-an-existing-account), for the sign-in and account pages (React) |
 | `@kornorg/auth/next` | `createAuthHelpers()` (sessions, pages, JSON routes), `createActionClients()`, `toNextJsHandler` |
+| `@kornorg/auth/cli` | `createCliAuth()`: [command-line sign-in](#command-line-sign-in), the server half |
+| `@kornorg/auth/cli/schema` | The two tables it needs |
 | `@kornorg/auth/testing` | The test kit: test database, auth-flow suite, tenant-isolation suite, account-purge coverage |
 
 ## What is public
 
-The names the eight entry points export, the `createAuth()` options and the tables in
+The names the ten entry points export, the `createAuth()` options and the tables in
 `./schema`. Nothing else: a file inside `dist/`, the plugins and hooks `createAuth()` adds, and
 their order can change in any release. `src/public-api.test.ts` lists every exported name.
 
@@ -523,6 +525,50 @@ offers resets must set `emailAndPassword.revokeSessionsOnPasswordReset: true`.
    ```
 
 6. Check the privacy page: an account may now have both a password and Google.
+
+## Command-line sign-in
+
+For an app whose command-line tool is built on cli-kit. This is the server half: the CLI signs
+in with OAuth 2.0 and PKCE through the browser, or with a typed code when there is none. Codes
+and tokens are stored only as hashes, access tokens last an hour, and refresh tokens rotate.
+
+```ts
+// src/db/schema.ts, then generate the migration
+export * from "@kornorg/auth/cli/schema";
+
+// src/lib/cli/auth.ts
+import { createCliAuth } from "@kornorg/auth/cli";
+
+export const cli = createCliAuth({
+	name: "my-app", // cli-kit's Config.Name
+	db,
+	requireTwoFactor: env.REQUIRE_TWO_FACTOR, // the value createAuth() gets
+});
+
+// app/api/v1/oauth/token/route.ts, and the same for revoke
+export const POST = cli.token;
+
+// any route the CLI calls
+export const GET = cli.withCliBearer((request, user) => Response.json({ user }));
+```
+
+The approval page (`/cli-auth`) is the app's: require a browser session, show what
+`cli.parseRequest(query)` returns, and on Approve or Cancel call
+`cli.decide(session.user, { query, approve })` from a server action. `decide()` trusts the user
+it is given, so give it only the session's. `listDevices(userId)` and
+`signOutDevice(userId, id)` are for the settings page.
+
+Then prove the wiring in the app's own tests:
+
+```ts
+// src/__tests__/cli-auth.test.ts
+import { defineCliAuthSuite } from "@kornorg/auth/testing";
+
+defineCliAuthSuite({
+	// The app's cli, the test database its modules use, and its own routes.
+	setup: async () => ({ cli, db, token, revoke, whoami: (request) => handleApiRequest(request) }),
+});
+```
 
 ## Run the test kit
 

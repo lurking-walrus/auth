@@ -18,6 +18,11 @@ export {
 	type AuthFlowSuiteOptions,
 	defineAuthFlowSuite,
 } from "./testing/auth-flows";
+export {
+	type CliAuthHarness,
+	type CliAuthSuiteOptions,
+	defineCliAuthSuite,
+} from "./testing/cli-auth";
 export { createTestDb, insertUser, type TestDb } from "./testing/db";
 export {
 	type AuthHandler,
