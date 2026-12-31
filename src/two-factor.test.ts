@@ -27,6 +27,7 @@ let ip = 0;
 
 function build(db: TestDb, requireTwoFactor = true) {
 	const hardening = hardenedAuthOptions({
+		requireEmailVerification: true,
 		database: db,
 		legalVersion: LEGAL,
 		signupEnabled: true,

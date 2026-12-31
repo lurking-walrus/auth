@@ -38,7 +38,11 @@ export type SocialCredentials = {
 };
 
 /** A provider is registered only with both its id and secret, and never signs up by itself. */
-export function socialProvidersFrom(credentials: SocialCredentials) {
+export function socialProvidersFrom(
+	credentials: SocialCredentials,
+	/** better-auth's per-provider rule, for Google: no session while the address is unverified. */
+	requireGoogleEmailVerification: boolean,
+) {
 	const { google, apple, microsoft } = credentials;
 	return {
 		...(google?.clientId && google.clientSecret
@@ -47,6 +51,7 @@ export function socialProvidersFrom(credentials: SocialCredentials) {
 						clientId: google.clientId,
 						clientSecret: google.clientSecret,
 						disableImplicitSignUp: true,
+						requireEmailVerification: requireGoogleEmailVerification,
 						// The person may be signed in to several Google accounts; let them choose.
 						prompt: "select_account" as const,
 						...(google.relay ? { redirectURI: google.relay.redirectURI } : {}),
@@ -103,6 +108,8 @@ export function hardenedAuthOptions(options: {
 	legalVersion: string;
 	signupEnabled: boolean;
 	social: SocialCredentials;
+	/** `emailAndPassword.requireEmailVerification`, applied to Google too. */
+	requireEmailVerification: boolean;
 	/** The app's own URL; its host is the label an authenticator app shows. */
 	appUrl: string | undefined;
 	requireTwoFactor: boolean;
@@ -124,7 +131,7 @@ export function hardenedAuthOptions(options: {
 	});
 
 	return {
-		socialProviders: socialProvidersFrom(options.social),
+		socialProviders: socialProvidersFrom(options.social, options.requireEmailVerification),
 		account: ACCOUNT_HARDENING,
 		databaseHooks: {
 			user: {

@@ -78,8 +78,9 @@ export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	/** Every account needs an authenticator before it can use the app. Default true. */
 	requireTwoFactor?: boolean;
 	/**
-	 * Refuse a password sign-in until the email is verified. Default true. The template passes
-	 * `env.NODE_ENV === "production"` so local development and e2e stay frictionless.
+	 * Refuse a password or Google sign-in until the email is verified. Default true. The
+	 * template passes `env.NODE_ENV === "production"` so local development and e2e stay
+	 * frictionless.
 	 */
 	requireEmailVerification?: boolean;
 	/** Google, Apple and Microsoft, each registered only when both its id and secret are set. */
@@ -227,6 +228,7 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 	if (badRelay) throw new Error(`createAuth: ${badRelay}.`);
 
 	const requireTwoFactor = options.requireTwoFactor ?? true;
+	const requireEmailVerification = options.requireEmailVerification ?? true;
 	const signupEnabled = options.signupEnabled ?? false;
 	const linkExpirySeconds = options.linkExpirySeconds ?? 60 * 60;
 	const linkExpiryLabel = durationLabel(linkExpirySeconds);
@@ -246,6 +248,7 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 		appUrl: options.baseURL,
 		requireTwoFactor,
 		social: options.social ?? {},
+		requireEmailVerification,
 		tables,
 	});
 
@@ -282,7 +285,7 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 			enabled: true,
 			minPasswordLength: MIN_PASSWORD_LENGTH,
 			maxPasswordLength: MAX_PASSWORD_LENGTH,
-			requireEmailVerification: options.requireEmailVerification ?? true,
+			requireEmailVerification,
 			resetPasswordTokenExpiresIn: linkExpirySeconds,
 			// A reset ends every session of the account (./hardening.ts).
 			...PASSWORD_RESET_POLICY,

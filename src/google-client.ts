@@ -32,6 +32,12 @@ const MESSAGES: Record<string, string> = {
 	signup_disabled: "No account uses that Google address yet. Create one on the sign-up page.",
 	account_not_linked:
 		"An account already uses that email address. Sign in the way you did before, and verify your email.",
+	email_not_verified:
+		"That email address isn't verified yet. Open the verification link sent to it, then try again.",
+	terms_not_accepted:
+		"The Terms changed while you were signing up. Reload the page, accept them and try again.",
+	invite_refused:
+		"That invitation can't be used. It may have expired, been used already, or been issued to a different email address.",
 	access_denied: "Google sign-in was cancelled.",
 	state_mismatch: STARTED_OVER,
 	state_not_found: STARTED_OVER,

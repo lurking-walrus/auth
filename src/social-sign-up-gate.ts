@@ -17,7 +17,7 @@ import {
 	createAuthMiddleware,
 	getOAuthState,
 } from "better-auth/api";
-import { CONSENT_MESSAGE, closedSignupMessage, inviteHashOf } from "./signup-invite";
+import { CONSENT_CODE, CONSENT_MESSAGE, closedSignupMessage, inviteHashOf } from "./signup-invite";
 
 /** The consent to stamp from the OAuth state, or null, which refuses the account. */
 export function socialSignUpConsent(
@@ -98,7 +98,9 @@ export function stampSocialSignUpConsent(legalVersion: string) {
 		} else {
 			return undefined;
 		}
-		if (!consent) throw new APIError("FORBIDDEN", { message: CONSENT_MESSAGE });
+		if (!consent) {
+			throw new APIError("FORBIDDEN", { code: CONSENT_CODE, message: CONSENT_MESSAGE });
+		}
 		return { data: { ...data, ...consent } };
 	};
 }

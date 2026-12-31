@@ -154,7 +154,7 @@ The package reads no environment variables: everything comes in as an option.
 | `sendEmail` | required | Sends `{ kind, to, subject, text, url }` for reset and verification links |
 | `signupEnabled` | `false` | Anyone may sign up without an invitation |
 | `requireTwoFactor` | `true` | Every account needs an authenticator before using the app |
-| `requireEmailVerification` | `true` | A password sign-in waits for a verified email |
+| `requireEmailVerification` | `true` | A password or Google sign-in waits for a verified email |
 | `social` | none | `google` (`relay` optional), `apple`, `microsoft` (`tenantId` optional), each on only with id and secret |
 | `deleteAccountData` | none | The app's cleanup before the auth rows go; throw to stop |
 | `trustedOrigins` | none | Origins trusted on top of `baseURL` |
@@ -357,7 +357,16 @@ import { googleSignUpBody, socialErrorMessage } from "@kornorg/auth/client";
 Both pages show `socialErrorMessage(searchParams.get("error"))` when it isn't null, and the
 `error.message` that `signIn.social()` returns when the server refuses before Google (Terms,
 closed sign-up). If the Terms version changes, or an invitation is spent, while the person is
-at Google, the callback answers 403 with the reason as JSON.
+at Google, no account is created and the browser comes back to `errorCallbackURL` with
+`?error=terms_not_accepted` or `?error=invite_refused`.
+
+### Unverified addresses
+
+With `requireEmailVerification` on, an account whose email is unverified gets no session from
+Google, as it gets none from a password: the browser comes back with
+`?error=email_not_verified` and a verification link is emailed (on a later sign-in, with
+`emailVerification.sendOnSignIn`, which `createAuth()` sets). A first sign-up still creates the
+unverified account, so that the link can verify it.
 
 `GoogleButton` takes `mode`, `onClick`, `disabled`, `theme` (`light`, `dark`, `neutral`),
 `label` (Google's three texts), `className` and `style` (layout only). It uses inline styles, so
@@ -389,6 +398,9 @@ const google = googleSignIn({
 	clientId: env.GOOGLE_CLIENT_ID,
 	clientSecret: env.GOOGLE_CLIENT_SECRET,
 	legalVersion: LEGAL_VERSION,
+	// Required. The same value as emailAndPassword.requireEmailVerification; when true, set
+	// emailVerification.sendVerificationEmail too.
+	requireEmailVerification: true,
 	// relay: { redirectURI: env.GOOGLE_RELAY_URI, app: "app.example.com" },
 	isSignupAllowed: () => false, // () => true for an app anyone may join
 });

@@ -6,6 +6,33 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.6.0] - 2026-12-30
+
+Google sign-in follows the app's email verification rule. No table changes, so no migration.
+
+**Before upgrading:**
+
+- `googleSignIn()` requires `requireEmailVerification`. It no longer compiles, and throws at
+  startup, without it. Pass what `emailAndPassword.requireEmailVerification` has; with `true`,
+  set `emailVerification.sendVerificationEmail` too, or nobody can verify.
+- `createAuth()`: nothing to change, but `requireEmailVerification` (default `true`) now
+  applies to Google as well. An account whose address is unverified, new or existing, gets no
+  session from Google: the browser returns to `errorCallbackURL` with
+  `?error=email_not_verified` and a new verification link is emailed.
+
+With the rule on, a refused Google sign-up still creates the unverified account, so that the
+emailed link can verify it. Apple and Microsoft are unchanged.
+
+### Fixed
+
+- A Google address that Google reports as unverified no longer gets a session when the app
+  requires verification.
+- When the Terms version changed, or an invitation was spent, while the person was at the
+  provider, the callback answered with a 403 as raw JSON. It now redirects to
+  `errorCallbackURL` with `?error=terms_not_accepted` or `?error=invite_refused`. The account
+  is refused as before.
+- `socialErrorMessage()` has text for those three codes.
+
 ## [0.5.0] - 2026-12-30
 
 Continue with Google, for apps that use `createAuth()` and apps that call `betterAuth()`
