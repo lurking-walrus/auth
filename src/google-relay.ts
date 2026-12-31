@@ -10,6 +10,7 @@
 import { type BetterAuthPlugin, getAuthStateVerificationIdentifier } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 
+/** @deprecated Give each app its own Google client. `relay` will be removed in a later version. */
 export type GoogleRelay = {
 	/** The fixed redirect address registered with Google, sent in place of the app's own. */
 	redirectURI: string;

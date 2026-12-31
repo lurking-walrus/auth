@@ -157,7 +157,7 @@ The package reads no environment variables: everything comes in as an option.
 | `signupEnabled` | `false` | Anyone may sign up without an invitation |
 | `requireTwoFactor` | `true` | Every account needs an authenticator before using the app |
 | `requireEmailVerification` | `true` | A password or Google sign-in waits for a verified email |
-| `social` | none | `google` (`relay` optional), `apple`, `microsoft` (`tenantId` optional), each on only with id and secret |
+| `social` | none | `google` (`relay` optional, deprecated), `apple`, `microsoft` (`tenantId` optional), each on only with id and secret |
 | `signInMethods` | 5 minutes, better-auth's verifier | `{ isRecentSignIn, checkPassword }`: the app's own rules for [connecting sign-in methods](#connect-google-to-an-existing-account) |
 | `deleteAccountData` | none | The app's cleanup before the auth rows go; throw to stop |
 | `trustedOrigins` | none | Origins trusted on top of `baseURL` |
@@ -385,8 +385,6 @@ createAuth({
 		google: {
 			clientId: env.GOOGLE_CLIENT_ID,
 			clientSecret: env.GOOGLE_CLIENT_SECRET,
-			// Only with the shared client. Leave out with the app's own.
-			relay: { redirectURI: env.GOOGLE_RELAY_URI, app: new URL(env.APP_URL).host },
 		},
 	},
 });
@@ -404,7 +402,6 @@ const google = googleSignIn({
 	// Required. The same value as emailAndPassword.requireEmailVerification; when true, set
 	// emailVerification.sendVerificationEmail too.
 	requireEmailVerification: true,
-	// relay: { redirectURI: env.GOOGLE_RELAY_URI, app: "app.example.com" },
 	isSignupAllowed: () => false, // () => true for an app anyone may join
 });
 
@@ -429,7 +426,10 @@ with `plugins` and runs beside the app's own `databaseHooks`.
 - `/update-user` can no longer change the two consent fields.
 - better-auth's `oneTap` creates accounts on a route these checks don't cover: don't add it.
 
-### The relay
+### The relay (deprecated)
+
+**Deprecated in 0.8.0: give each app its own Google client and leave `relay` out.** It still
+works, and will be removed in a later version.
 
 Google's console allows no wildcard redirect addresses, so apps sharing one client send Google
 one fixed address. With `relay`, `redirectURI` goes in both the authorization and the token
