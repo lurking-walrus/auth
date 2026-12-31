@@ -1,6 +1,6 @@
 {
   "name": "@kornorg/auth",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Sign-in and permissions for Lurking Walrus Next.js apps: better-auth with closed sign-up, invitations, Terms consent, two-factor, ownership, roles and account deletion.",
   "license": "MIT",
   "repository": {
@@ -42,6 +42,16 @@
       "types": "./dist/schema.d.ts",
       "import": "./dist/schema.mjs",
       "default": "./dist/schema.mjs"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "import": "./dist/cli.mjs",
+      "default": "./dist/cli.mjs"
+    },
+    "./cli/schema": {
+      "types": "./dist/cli-schema.d.ts",
+      "import": "./dist/cli-schema.mjs",
+      "default": "./dist/cli-schema.mjs"
     },
     "./next": {
       "types": "./dist/next.d.ts",

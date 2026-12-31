@@ -62,15 +62,20 @@ const PUBLIC: Record<string, string> = {
 	`,
 	"./client": CLIENT,
 	"./schema": "account authTables rateLimit session signupInvite twoFactor user verification",
+	"./cli": `
+		CliApprover CliAuth CliAuthOptions CliDecision CliDevice CliTwoFactorRequiredError CliUser
+		OOB_REDIRECT_URI cliClientId createCliAuth
+	`,
+	"./cli/schema": "cliAuthCode cliSession",
 	"./next": `
 		AuthHelpers AuthHelpersOptions AuthLike SIGNED_OUT_MESSAGE SessionOf createActionClients
 		createAuthHelpers toNextJsHandler
 	`,
 	"./testing": `
 		AccountPurgeDeletion AccountPurgeLists AuthFlowOverrides AuthFlowSuiteOptions AuthHandler
-		AuthPolicy CallInit CookieJar HTTP_METHODS IsolationAccount IsolationHarness IsolationSpec
+		AuthPolicy CallInit CliAuthHarness CliAuthSuiteOptions CookieJar HTTP_METHODS IsolationAccount IsolationHarness IsolationSpec
 		TenantIsolationSuiteOptions TestDb accountPurgeCoverage authPost callAction callRoute
-		createTestDb defineAccountPurgeSuite defineAuthFlowSuite defineTenantIsolationSuite
+		createTestDb defineAccountPurgeSuite defineAuthFlowSuite defineCliAuthSuite defineTenantIsolationSuite
 		discoverActions discoverRoutes insertUser leaks nextClientAddress rowsNaming secretOfTotpUri
 		totp
 	`,
@@ -83,7 +88,8 @@ const PUBLIC: Record<string, string> = {
 	`,
 };
 
-const file = (entry: string) => join(SRC, entry === "." ? "index.ts" : `${entry.slice(2)}.ts`);
+const file = (entry: string) =>
+	join(SRC, entry === "." ? "index.ts" : `${entry.slice(2).replace("/", "-")}.ts`);
 
 describe("the public names", () => {
 	it("has the entry points package.json lists", () => {

@@ -51,7 +51,7 @@ async function runBroken(): Promise<Report> {
 const ORIGIN = "refuses a request from another origin, even with a valid session cookie";
 const DELETION = "deleting a seeded account leaves no row that names it";
 
-it("turns red on each broken wiring, and on nothing else", { timeout: 120_000 }, async () => {
+it("turns red on each broken wiring, and on nothing else", { timeout: 300_000 }, async () => {
 	const report = await runBroken();
 	const failed = report.testResults
 		.flatMap((file) => file.assertionResults)
@@ -66,6 +66,8 @@ it("turns red on each broken wiring, and on nothing else", { timeout: 120_000 },
 			"loose-app-options > the app's real auth object has the policy it is meant to have",
 			`listed-but-never-deleted > ${DELETION}`,
 			`nothing-seeded > ${DELETION}`,
+			"cli-sign-out-unscoped > refuses another account's token on a signed-in device",
+			"cli-logout-ignored > refuses a token after logout",
 			"one account can't reach another's data (ADR-0031) > GET /api/silent",
 			"one account can't reach another's data (ADR-0031) > GET /api/consumed",
 		].sort(),
