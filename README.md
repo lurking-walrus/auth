@@ -21,7 +21,8 @@ What every app gets, with nothing to turn on:
   devices), after a password and after a social sign-in alike. `requireTwoFactor: false`
   makes it optional per person.
 - **A password change signs out the account's other sessions.**
-- **Account linking** only when both sides have a verified email.
+- **Account linking** by itself only when both sides have a verified email; otherwise
+  [from the owner's own session](#connect-google-to-an-existing-account), after the password.
 - **Rate limits in the database**, so they hold across Lambda instances.
 - **A password reset signs the account out everywhere.**
 - **The password policy on the server** (12 characters or more,
@@ -39,7 +40,7 @@ What every app gets, with nothing to turn on:
 ```bash
 pnpm add --save-exact @kornorg/auth
 pnpm add better-auth drizzle-orm zod     # peers, if not already there
-pnpm add next next-safe-action react     # peers of @kornorg/auth/next; react also of ./google-button
+pnpm add next next-safe-action react     # peers of @kornorg/auth/next; react also of ./google-button and ./sign-in-methods
 pnpm add -D vitest @electric-sql/pglite drizzle-kit                # for the test kit
 ```
 
@@ -57,12 +58,13 @@ Node 24 or later. ESM only.
 | `@kornorg/auth/schema` | The Drizzle tables, for the app to re-export from its own schema |
 | `@kornorg/auth/google` | `googleSignIn()`: [Google sign-in](#continue-with-google) for an app that calls `betterAuth()` itself |
 | `@kornorg/auth/google-button` | `GoogleButton`, the "Continue with Google" button (React) |
+| `@kornorg/auth/sign-in-methods` | [`ConnectPrompt` and `SignInMethods`](#connect-google-to-an-existing-account), for the sign-in and account pages (React) |
 | `@kornorg/auth/next` | `createAuthHelpers()` (sessions, pages, JSON routes), `createActionClients()`, `toNextJsHandler` |
 | `@kornorg/auth/testing` | The test kit: test database, auth-flow suite, tenant-isolation suite, account-purge coverage |
 
 ## What is public
 
-The names the seven entry points export, the `createAuth()` options and the tables in
+The names the eight entry points export, the `createAuth()` options and the tables in
 `./schema`. Nothing else: a file inside `dist/`, the plugins and hooks `createAuth()` adds, and
 their order can change in any release. `src/public-api.test.ts` lists every exported name.
 
@@ -156,6 +158,7 @@ The package reads no environment variables: everything comes in as an option.
 | `requireTwoFactor` | `true` | Every account needs an authenticator before using the app |
 | `requireEmailVerification` | `true` | A password or Google sign-in waits for a verified email |
 | `social` | none | `google` (`relay` optional), `apple`, `microsoft` (`tenantId` optional), each on only with id and secret |
+| `signInMethods` | 5 minutes, better-auth's verifier | `{ isRecentSignIn, checkPassword }`: the app's own rules for [connecting sign-in methods](#connect-google-to-an-existing-account) |
 | `deleteAccountData` | none | The app's cleanup before the auth rows go; throw to stop |
 | `trustedOrigins` | none | Origins trusted on top of `baseURL` |
 | `mobile` | none | `{ appScheme, development }` for an Expo app |
@@ -438,6 +441,88 @@ better-auth's stored state, cookie and PKCE verifier are untouched.
   (http on localhost).
 - The app must serve better-auth at `/api/auth`, the default.
 - Don't combine it with better-auth's `oAuthProxy`, which rewrites the same two values.
+
+## Connect Google to an existing account
+
+On by default with `createAuth()` and with `googleSignIn()`'s `plugins`. No table changes.
+
+### How it behaves
+
+| Someone picks "Continue with Google" and | What happens |
+| --- | --- |
+| the account with that address has verified it, and so has Google | Google is connected and they are signed in |
+| the account's address is unverified, and Google's is verified | Refused (`account_not_linked`). That browser, for 10 minutes, is shown "You already have an ... account with this email. Enter your password to connect Google." After the password sign-in the connection starts by itself and returns them where they were going |
+| Google hasn't verified the address | Refused, with no prompt |
+
+An address alone never connects anything. The connection is made from the owner's own session,
+through better-auth's `/link-social`, whose state is bound to the browser and to that session:
+a link sent to someone else connects nothing. No Google token is stored while it waits, and no
+address goes into a URL: a signed, httpOnly cookie holds an HMAC of it.
+
+The server also holds that:
+
+- connecting, disconnecting and adding a password need a sign-in from the last 5 minutes or the
+  password (adding one has only the sign-in to go by);
+- the Google account has the same address, verified, and is connected to no other account;
+- the last way in can't be disconnected, and a password can't be removed.
+
+A password reset by email ends every session with `createAuth()`. A plain better-auth app that
+offers resets must set `emailAndPassword.revokeSessionsOnPasswordReset: true`.
+
+### Adopt it
+
+1. Upgrade. With `createAuth()` there is nothing to wire on the server. With `betterAuth()`,
+   keep `account: google.account` and `plugins: [...google.plugins, nextCookies()]`.
+2. Say your own rules if the app has them:
+
+   ```ts
+   // googleSignIn({ ..., signInMethods }) or createAuth({ ..., signInMethods })
+   signInMethods: {
+   	isRecentSignIn: (session) => Date.now() - session.createdAt.getTime() < 10 * 60_000,
+   	// Your own attempt limit around the check. Throw an APIError to refuse with its message.
+   	checkPassword: (userId, password) => isOwnPassword(userId, password),
+   },
+   ```
+
+   A `googleSignIn()` app can also pass `passwordError`, its policy for a new password
+   (default: this package's).
+3. On the sign-in page, show the prompt and finish after the password:
+
+   ```tsx
+   import { signInMethodsClient } from "@kornorg/auth/client";
+   import { ConnectPrompt } from "@kornorg/auth/sign-in-methods";
+
+   <ConnectPrompt appName="Notes" errorCode={searchParams.get("error")} className="..." />
+
+   // After a successful password sign-in (and after the two-factor code, where there is one):
+   const leaving = await signInMethodsClient().finishConnecting({
+   	callbackURL: next, // where they were going
+   	errorCallbackURL: "/settings", // the page with the section below
+   });
+   if (!leaving) router.push(next);
+   ```
+
+   On the sign-up page, send someone with a waiting connection to the sign-in page:
+   `usePendingSignInMethod(errorCode)` says whether there is one.
+4. On the account page, add the section, styled through `classNames`:
+
+   ```tsx
+   import { SignInMethods } from "@kornorg/auth/sign-in-methods";
+
+   <SignInMethods callbackURL="/settings" errorCode={searchParams.get("error")} classNames={...} />
+   ```
+
+   `signInMethodsClient()` has `list`, `pending`, `connect`, `disconnect` and `addPassword` for
+   an app that draws its own.
+5. Check the wiring in the app's suite:
+
+   ```ts
+   import { signInMethodsWiringProblems } from "@kornorg/auth/google";
+
+   expect(signInMethodsWiringProblems(auth)).toEqual([]);
+   ```
+
+6. Check the privacy page: an account may now have both a password and Google.
 
 ## Run the test kit
 

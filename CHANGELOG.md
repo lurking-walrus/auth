@@ -6,6 +6,41 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.7.0] - 2026-12-30
+
+Someone with a password account can connect Google to it. No table changes, so no migration.
+
+**Before upgrading:**
+
+- better-auth's `/link-social` now needs a sign-in from the last 5 minutes, or the account's
+  password as `password` in the body. If your code calls `linkSocial()` from an older session,
+  it gets `403 REAUTH_REQUIRED`.
+- `/unlink-account` needs the same, refuses to remove a password
+  (`PASSWORD_CANNOT_BE_REMOVED`) and refuses the last way in (`LAST_SIGN_IN_METHOD`).
+- The text of `socialErrorMessage("account_not_linked")` changed.
+
+To show it in the app, follow
+[Connect Google to an existing account](https://github.com/lurking-walrus/auth#connect-google-to-an-existing-account).
+
+### Added
+
+- Connecting sign-in methods, on with `createAuth()` and `googleSignIn()`'s `plugins`: after a
+  refused Google sign-in the browser that made it is prompted for the password, then Google is
+  connected from the owner's session. Routes under `/sign-in-methods`: list, the waiting
+  connection, finish it, disconnect, add a password to a Google-only account.
+- `signInMethods` option (`isRecentSignIn`, `checkPassword`, and on `googleSignIn()`
+  `passwordError`).
+- `@kornorg/auth/sign-in-methods`: `ConnectPrompt`, `SignInMethods`, `usePendingSignInMethod`,
+  `connectPromptMessage`. No styles of their own.
+- `signInMethodsClient()`, `SIGN_IN_METHOD_ERROR`, `SIGN_IN_METHOD_MESSAGE` and
+  `SIGN_IN_METHODS_PATH` in `@kornorg/auth/client` (and the root).
+- `signInMethodsWiringProblems(auth)` in `@kornorg/auth/google`, for the app's own suite.
+
+### Fixed
+
+- `socialErrorMessage()` had no text for `email_does_not_match`, the code better-auth 1.7.32
+  sends, or for `unable_to_link_account`.
+
 ## [0.6.0] - 2026-12-30
 
 Google sign-in follows the app's email verification rule. No table changes, so no migration.

@@ -31,7 +31,7 @@ const STARTED_OVER = "That Google sign-in expired or started somewhere else. Try
 const MESSAGES: Record<string, string> = {
 	signup_disabled: "No account uses that Google address yet. Create one on the sign-up page.",
 	account_not_linked:
-		"An account already uses that email address. Sign in the way you did before, and verify your email.",
+		"An account already uses that email address. Sign in the way you did before, then connect Google from your account settings.",
 	email_not_verified:
 		"That email address isn't verified yet. Open the verification link sent to it, then try again.",
 	terms_not_accepted:
@@ -42,7 +42,9 @@ const MESSAGES: Record<string, string> = {
 	state_mismatch: STARTED_OVER,
 	state_not_found: STARTED_OVER,
 	email_not_found: "Google didn't share an email address, so you can't sign in with that account.",
+	email_does_not_match: "That Google account uses a different email address from this account.",
 	"email_doesn't_match": "That Google account uses a different email address from this account.",
+	unable_to_link_account: "Google couldn't be connected. Try again.",
 	account_already_linked_to_different_user:
 		"That Google account is already connected to another account.",
 };
