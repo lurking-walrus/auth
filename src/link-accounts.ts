@@ -364,6 +364,10 @@ export function signInMethods(options: SignInMethodsOptions = {}) {
 				window: 60,
 				max: 10,
 			},
+			// Only reads the signed-in person's own list. Without its own rule it would fall under
+			// better-auth's guess limit for every path starting `/sign-in` (3 per 10 s), and a few
+			// reloads of the account page would be refused.
+			{ pathMatcher: (path) => path === SIGN_IN_METHODS_PATH, window: 60, max: 30 },
 		],
 	} satisfies BetterAuthPlugin;
 }

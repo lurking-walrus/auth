@@ -75,7 +75,11 @@ export class Browser {
 	jar = new CookieJar();
 	/** Every `Set-Cookie` line received, to check what a cookie holds. */
 	received: string[] = [];
-	constructor(readonly app: App) {}
+	constructor(
+		readonly app: App,
+		/** A fixed client address, for the limits. Otherwise each request has its own. */
+		readonly address?: string,
+	) {}
 
 	async send(path: string, body?: object) {
 		const response = await this.app.handler(
@@ -85,7 +89,7 @@ export class Browser {
 					"content-type": "application/json",
 					origin: BASE,
 					cookie: this.jar.header(),
-					"x-forwarded-for": nextClientAddress(),
+					"x-forwarded-for": this.address ?? nextClientAddress(),
 				},
 			}),
 		);

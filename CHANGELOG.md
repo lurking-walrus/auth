@@ -6,6 +6,17 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.9.1] - 2026-12-31
+
+Nothing to change. No table changes, so no migration.
+
+### Fixed
+
+- Reading the list of sign-in methods has its own limit, 30 a minute. It fell under better-auth's
+  limit for sign-in attempts (3 per 10 seconds), so reloading the account page a few times made
+  the section fail for a moment. Signing in, connecting, disconnecting and adding a password keep
+  their limits.
+
 ## [0.9.0] - 2026-12-31
 
 Nothing changes unless you use the new entry points, and no table changes for an app that
