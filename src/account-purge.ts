@@ -10,11 +10,12 @@
  * AUTH_EXPLICITLY_PURGED; an app adds its own (support messages, say) and deletes them in
  * `createAuth({ deleteAccountData })`, which runs before `purgeAuthRows()`.
  *
- * No transaction: Neon's HTTP driver has none. The loose rows go first and the user row last,
- * so a failure part-way leaves the account in place (the person can try again) and has only
- * removed rows that were going anyway.
+ * No transaction: Neon's HTTP driver has no interactive ones. `purgeAuthRows` is therefore not
+ * atomic: each statement commits by itself. The loose rows go first and the user row last, so a
+ * failure part-way leaves the account in place and has only removed rows that were going
+ * anyway, and running it again finishes the job.
  */
-import { eq, is, or } from "drizzle-orm";
+import { eq, inArray, is, or, sql } from "drizzle-orm";
 import { getTableConfig, type PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { AuthDatabase } from "./database";
 import * as authSchema from "./schema";
@@ -22,7 +23,7 @@ import * as authSchema from "./schema";
 /** The auth tables holding a person's id or email WITHOUT a foreign key; `purgeAuthRows` deletes them. */
 export const AUTH_EXPLICITLY_PURGED: Record<string, string> = {
 	verification:
-		"better-auth's one-time values: a password-reset token or a two-factor challenge stores the user id as its value, an email change stores the address as its identifier.",
+		"better-auth's one-time values: a password-reset token or a two-factor challenge stores the user id as its value, an email change stores the address as its identifier, and the state of an account being linked to a provider holds the user id inside JSON.",
 	signup_invite:
 		"Sign-up invitations exist before the account does, so they carry no user id, only the invitee's email (the bound address and the address that used it). Rows naming the account's email go.",
 };
@@ -69,18 +70,40 @@ export function cascadesFromUser(table: AnyTable, seen = new Set<string>()): boo
 	return false;
 }
 
-type Database = Pick<AuthDatabase, "delete">;
+type Database = Pick<AuthDatabase, "delete" | "select">;
 
+/** The tables `purgeAuthRows` deletes from; an app's own copies, when it defines them. */
 export type PurgeTables = {
 	user: typeof authSchema.user;
 	verification: typeof authSchema.verification;
 	signupInvite: typeof authSchema.signupInvite;
 };
 
+/** Whether a `verification` value is the OAuth state of linking a provider to this account. */
+function isLinkStateOf(value: string, userId: string): boolean {
+	try {
+		const parsed = JSON.parse(value) as { link?: { userId?: unknown } } | null;
+		return parsed?.link?.userId === userId;
+	} catch {
+		return false;
+	}
+}
+
 /**
- * Removes the auth rows of the account, the user row last. Every table that cascades from
- * `user` goes with it. Run the app's own loose rows first (`createAuth` does: its
- * `deleteAccountData` runs before this).
+ * Removes the auth rows of one account: its `verification` rows (reset tokens, two-factor
+ * challenges, email changes, provider-link states), the invitations naming its address, and the
+ * user row last, with every table that cascades from it.
+ *
+ * `createAuth()` runs it for you, after `deleteAccountData`. Call it from an app's own deletion
+ * flow (`accountDeletion: false`), after deleting the app's rows that have no foreign key to
+ * `user.id`. It only deletes: the flow must have re-authenticated the person first, and then
+ * clears their session cookie.
+ *
+ * Not atomic: the statements commit one by one, because Neon's HTTP driver has no interactive
+ * transactions. A failure leaves the user row in place; run it again. On a driver that has
+ * them, pass a transaction as `database` to make it all or nothing.
+ *
+ * `account` must be the signed-in person's own `id` and `email`, from the session.
  */
 export async function purgeAuthRows(
 	database: Database,
@@ -96,6 +119,17 @@ export async function purgeAuthRows(
 				eq(tables.verification.identifier, account.email),
 			),
 		);
+	// strpos only narrows: a row goes when its parsed `link.userId` is this id exactly.
+	const mentioning = await database
+		.select({ id: tables.verification.id, value: tables.verification.value })
+		.from(tables.verification)
+		.where(sql`strpos(${tables.verification.value}, ${account.id}) > 0`);
+	const linkStates = mentioning
+		.filter((row) => isLinkStateOf(row.value, account.id))
+		.map((row) => row.id);
+	if (linkStates.length > 0) {
+		await database.delete(tables.verification).where(inArray(tables.verification.id, linkStates));
+	}
 	await database
 		.delete(tables.signupInvite)
 		.where(or(eq(tables.signupInvite.usedEmail, email), eq(tables.signupInvite.email, email)));

@@ -6,6 +6,37 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.10.0] - 2027-01-01
+
+Nothing changes unless you pass a new option, with two small exceptions below. No table
+changes, so no migration.
+
+**Before upgrading:**
+
+- `deleteAccountData` now gets `emailVerified` too. Code of yours that builds a
+  `DeletedAccount` itself (a test calling your cleanup, say) has to add it.
+
+### Added
+
+- `createAuth({ twoFactor: false })`: no `/two-factor/*` routes, and two-factor is not
+  required. An account that already has two-factor on can't sign in at all, by any method, so
+  check for such accounts before turning it off. Set `requireTwoFactor: false` on
+  `createCliAuth()` too, and `twoFactor: false` on `defineAuthFlowSuite()`.
+- `createAuth({ rateLimit: { enabled, rules } })`: your rules are merged over the package's by
+  path. `enabled: false` is for local development and end-to-end tests only.
+- `createAuth({ accountDeletion: false })`: no `POST /account/delete`, for an app with its own
+  deletion flow. Pass `accountDeletion: false` to `defineAuthFlowSuite()` too.
+- `purgeAuthRows()` and the `PurgeTables` type are exported from `@kornorg/auth`, for that
+  flow. It is not atomic, and it does no re-authentication.
+- `emailVerified` on `DeletedAccount`.
+- `AuthFlowOverrides` has `rateLimit`, so `defineAuthFlowSuite()` checks the package's limits
+  whatever your app sets. Spread the overrides into `createAuth()` as before.
+
+### Fixed
+
+- Deleting an account now also removes the saved state of connecting a provider to it. It
+  expired by itself after 10 minutes.
+
 ## [0.9.1] - 2026-12-31
 
 Nothing to change. No table changes, so no migration.

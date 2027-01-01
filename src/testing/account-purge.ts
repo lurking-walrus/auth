@@ -53,7 +53,10 @@ export type AccountPurgeDeletion = {
 		db: any,
 		account: DeletedAccount,
 	) => Promise<void> | Promise<{ marks?: string[] }>;
-	/** What the app passes to `createAuth({ deleteAccountData })`. */
+	/**
+	 * What the app passes to `createAuth({ deleteAccountData })`, or with `accountDeletion: false`
+	 * what its own flow runs before `purgeAuthRows()`.
+	 */
 	// biome-ignore lint/suspicious/noExplicitAny: whatever createDb returned.
 	deleteAccountData?: (account: DeletedAccount, db: any) => Promise<void>;
 };
@@ -94,7 +97,7 @@ async function deleteSeededAccount(lists: AccountPurgeLists, deletion: AccountPu
 	const own = { ...authSchema, ...lists.schema } as unknown as PurgeTables;
 	const db = await deletion.createDb();
 	const email = "purged@example.com";
-	const account = { id: await insertUser(db, email, own.user), email };
+	const account = { id: await insertUser(db, email, own.user), email, emailVerified: false };
 	await db.insert(own.verification).values({
 		id: crypto.randomUUID(),
 		identifier: email,

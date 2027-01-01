@@ -30,3 +30,28 @@ defineAuthFlowSuite({
 	legalVersion: "2026-01-01",
 	baseURL: "http://localhost:3000",
 });
+
+/** And with the parts an app may leave out. */
+defineAuthFlowSuite({
+	createDb: createTestDb,
+	build: (overrides) =>
+		createAuth({
+			...options,
+			twoFactor: false,
+			accountDeletion: false,
+			...overrides,
+		}),
+	twoFactor: false,
+	accountDeletion: false,
+	legalVersion: "2026-01-01",
+	baseURL: "http://localhost:3000",
+});
+
+/** Two-factor off but deletion kept: deleting asks for the password alone. */
+defineAuthFlowSuite({
+	createDb: createTestDb,
+	build: (overrides) => createAuth({ ...options, twoFactor: false, ...overrides }),
+	twoFactor: false,
+	legalVersion: "2026-01-01",
+	baseURL: "http://localhost:3000",
+});

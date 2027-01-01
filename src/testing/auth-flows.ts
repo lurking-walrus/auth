@@ -18,6 +18,9 @@
  * runs with. Pass `app` to check that: the real auth object and the policy it is meant to have.
  *
  *     app: { auth, policy: { signupEnabled: false, requireTwoFactor: true } },
+ *
+ * An app that passes `twoFactor: false` or `accountDeletion: false` to `createAuth()` says so
+ * here too, and the checks for what is left out become checks that it is left out.
  */
 import { eq } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
@@ -25,6 +28,7 @@ import { describe, expect, it } from "vitest";
 import type { AuthEmail } from "../create-auth";
 import type { DatabaseSource } from "../database";
 import { type AuthPolicy, authPolicyOf } from "../policy";
+import type { RateLimitOptions } from "../rate-rules";
 import * as schema from "../schema";
 import { createInvite } from "../signup-invite-store";
 import { type AuthHandler, authPost, CookieJar, secretOfTotpUri, totp } from "./http";
@@ -34,6 +38,8 @@ export type AuthFlowOverrides = {
 	signupEnabled: boolean;
 	requireTwoFactor: boolean;
 	requireEmailVerification: boolean;
+	/** The package's own limits, whatever the app turned off or changed, so they are checked. */
+	rateLimit?: RateLimitOptions;
 	sendEmail: (email: AuthEmail) => Promise<void>;
 };
 
@@ -47,6 +53,10 @@ export type AuthFlowSuiteOptions = {
 	password?: string;
 	/** Where better-auth is mounted. Default "/api/auth". */
 	basePath?: string;
+	/** False when the app passes `twoFactor: false`. Default true. */
+	twoFactor?: boolean;
+	/** False when the app passes `accountDeletion: false`. Default true. */
+	accountDeletion?: boolean;
 	/**
 	 * The app's real auth object, built without any override, and the policy it is meant to
 	 * have. Fails when `createAuth()` built it differently, or didn't build it.
@@ -76,6 +86,8 @@ async function checkOriginsAsInProduction(auth: AuthHandler): Promise<string | u
 export function defineAuthFlowSuite(options: AuthFlowSuiteOptions): void {
 	const PASSWORD = options.password ?? "correct horse battery staple 9";
 	const { legalVersion, baseURL } = options;
+	const twoFactor = options.twoFactor !== false;
+	const deletion = options.accountDeletion !== false;
 
 	async function setup(switches: { signupEnabled?: boolean; requireTwoFactor?: boolean } = {}) {
 		const db = await options.createDb();
@@ -86,6 +98,7 @@ export function defineAuthFlowSuite(options: AuthFlowSuiteOptions): void {
 				signupEnabled: switches.signupEnabled ?? false,
 				requireTwoFactor: switches.requireTwoFactor ?? false,
 				requireEmailVerification: false,
+				rateLimit: { enabled: true },
 				sendEmail: async (email) => {
 					emails.push(email);
 				},
@@ -296,62 +309,94 @@ export function defineAuthFlowSuite(options: AuthFlowSuiteOptions): void {
 			expect(await ctx.db.select().from(schema.session)).toEqual([]);
 		});
 
-		it("two-factor: on only after a code, then a challenge with no trusted devices or emailed codes", async () => {
-			const ctx = await setup({ signupEnabled: true, requireTwoFactor: true });
-			const jar = new CookieJar();
-			expect((await ctx.signUp("b@example.com", {}, jar)).status).toBe(200);
-			const { secret } = await enrol(ctx, jar);
-			const [u] = await ctx.db
-				.select()
-				.from(schema.user)
-				.where(eq(schema.user.email, "b@example.com"));
-			expect(u?.twoFactorEnabled).toBe(true);
+		if (twoFactor) {
+			it("two-factor: on only after a code, then a challenge with no trusted devices or emailed codes", async () => {
+				const ctx = await setup({ signupEnabled: true, requireTwoFactor: true });
+				const jar = new CookieJar();
+				expect((await ctx.signUp("b@example.com", {}, jar)).status).toBe(200);
+				const { secret } = await enrol(ctx, jar);
+				const [u] = await ctx.db
+					.select()
+					.from(schema.user)
+					.where(eq(schema.user.email, "b@example.com"));
+				expect(u?.twoFactorEnabled).toBe(true);
 
-			const fresh = new CookieJar();
-			const signIn = await ctx.post(
-				"/sign-in/email",
-				{ email: "b@example.com", password: PASSWORD },
-				fresh,
-			);
-			expect(await signIn.json()).toMatchObject({ twoFactorRedirect: true });
-			expect(fresh.has("session_token")).toBe(false);
-			expect((await ctx.post("/two-factor/send-otp", {}, fresh)).status).toBe(400);
-			const trusted = await ctx.post(
-				"/two-factor/verify-totp",
-				{ code: totp(secret), trustDevice: true },
-				fresh,
-			);
-			expect(trusted.status).toBe(400);
-			expect(fresh.has("session_token")).toBe(false);
-			const done = await ctx.post("/two-factor/verify-totp", { code: totp(secret) }, fresh);
-			expect(done.status).toBe(200);
-			expect(fresh.has("session_token")).toBe(true);
-			expect((await ctx.post("/two-factor/disable", { password: PASSWORD }, fresh)).status).toBe(
-				400,
-			);
-		});
-
-		it("deletes an account only with DELETE, the password and the code, never by token", async () => {
-			const ctx = await setup({ signupEnabled: true });
-			const jar = new CookieJar();
-			expect((await ctx.signUp("a@example.com", {}, jar)).status).toBe(200);
-			const { secret } = await enrol(ctx, jar);
-			// better-auth's own /delete-user stays off.
-			expect((await ctx.post("/delete-user", { password: PASSWORD }, jar)).status).toBe(404);
-			const body = { confirm: "DELETE", password: PASSWORD, code: totp(secret) };
-			const byToken = await ctx.post("/account/delete", body, jar, {
-				headers: { authorization: "Bearer some_token" },
+				const fresh = new CookieJar();
+				const signIn = await ctx.post(
+					"/sign-in/email",
+					{ email: "b@example.com", password: PASSWORD },
+					fresh,
+				);
+				expect(await signIn.json()).toMatchObject({ twoFactorRedirect: true });
+				expect(fresh.has("session_token")).toBe(false);
+				expect((await ctx.post("/two-factor/send-otp", {}, fresh)).status).toBe(400);
+				const trusted = await ctx.post(
+					"/two-factor/verify-totp",
+					{ code: totp(secret), trustDevice: true },
+					fresh,
+				);
+				expect(trusted.status).toBe(400);
+				expect(fresh.has("session_token")).toBe(false);
+				const done = await ctx.post("/two-factor/verify-totp", { code: totp(secret) }, fresh);
+				expect(done.status).toBe(200);
+				expect(fresh.has("session_token")).toBe(true);
+				expect((await ctx.post("/two-factor/disable", { password: PASSWORD }, fresh)).status).toBe(
+					400,
+				);
 			});
-			expect(byToken.status).toBe(403);
-			expect((await ctx.post("/account/delete", { ...body, confirm: "delete" }, jar)).status).toBe(
-				400,
-			);
-			expect((await ctx.post("/account/delete", { ...body, code: "000000" }, jar)).status).toBe(
-				403,
-			);
-			expect(await ctx.users()).toEqual(["a@example.com"]);
-			expect((await ctx.post("/account/delete", body, jar)).status).toBe(200);
-			expect(await ctx.users()).toEqual([]);
-		});
+		} else {
+			it("two-factor off: no routes, and an account that has it on can't sign in", async () => {
+				const ctx = await setup({ signupEnabled: true });
+				const jar = new CookieJar();
+				const email = "b@example.com";
+				expect((await ctx.signUp(email, {}, jar)).status).toBe(200);
+				const enable = await ctx.post("/two-factor/enable", { password: PASSWORD }, jar);
+				expect(enable.status).toBe(404);
+				await ctx.db
+					.update(schema.user)
+					.set({ twoFactorEnabled: true })
+					.where(eq(schema.user.email, email));
+				const fresh = new CookieJar();
+				const refused = await ctx.post("/sign-in/email", { email, password: PASSWORD }, fresh);
+				expect(refused.status).toBe(403);
+				expect(fresh.has("session_token")).toBe(false);
+			});
+		}
+
+		if (deletion) {
+			it("deletes an account only with DELETE, the password and the code, never by token", async () => {
+				const ctx = await setup({ signupEnabled: true });
+				const jar = new CookieJar();
+				expect((await ctx.signUp("a@example.com", {}, jar)).status).toBe(200);
+				// With two-factor off there is nothing to enrol, and no code to ask for.
+				const secret = twoFactor ? (await enrol(ctx, jar)).secret : null;
+				// better-auth's own /delete-user stays off.
+				expect((await ctx.post("/delete-user", { password: PASSWORD }, jar)).status).toBe(404);
+				const code = secret ? { code: totp(secret) } : {};
+				const body = { confirm: "DELETE", password: PASSWORD, ...code };
+				const byToken = await ctx.post("/account/delete", body, jar, {
+					headers: { authorization: "Bearer some_token" },
+				});
+				expect(byToken.status).toBe(403);
+				expect(
+					(await ctx.post("/account/delete", { ...body, confirm: "delete" }, jar)).status,
+				).toBe(400);
+				const wrong = secret ? { code: "000000" } : { password: "not the password 123" };
+				expect((await ctx.post("/account/delete", { ...body, ...wrong }, jar)).status).toBe(403);
+				expect(await ctx.users()).toEqual(["a@example.com"]);
+				expect((await ctx.post("/account/delete", body, jar)).status).toBe(200);
+				expect(await ctx.users()).toEqual([]);
+			});
+		} else {
+			it("the package's account deletion is not mounted", async () => {
+				const ctx = await setup({ signupEnabled: true });
+				const jar = new CookieJar();
+				expect((await ctx.signUp("a@example.com", {}, jar)).status).toBe(200);
+				const body = { confirm: "DELETE", password: PASSWORD };
+				expect((await ctx.post("/account/delete", body, jar)).status).toBe(404);
+				expect((await ctx.post("/delete-user", { password: PASSWORD }, jar)).status).toBe(404);
+				expect(await ctx.users()).toEqual(["a@example.com"]);
+			});
+		}
 	});
 }

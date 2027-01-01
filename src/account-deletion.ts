@@ -43,7 +43,15 @@ export class AccountDeletionBlockedError extends Error {
 	override name = "AccountDeletionBlockedError";
 }
 
-export type DeletedAccount = { id: string; email: string };
+export type DeletedAccount = {
+	id: string;
+	email: string;
+	/**
+	 * Whether the address was verified, read from the database. Check it before deleting rows
+	 * that are matched by email alone: an unverified address may be someone else's.
+	 */
+	emailVerified: boolean;
+};
 
 export type AccountDeletionOptions = {
 	/**
@@ -208,7 +216,12 @@ export function accountDeletion(options: AccountDeletionOptions = {}): BetterAut
 					// The app's data first: if it throws (billing couldn't be cancelled, the database
 					// refused), better-auth's rows are untouched and the person can sign in again.
 					try {
-						await options.deleteAccountData?.({ id: user.id, email: user.email });
+						const stored = await ctx.context.internalAdapter.findUserById(user.id);
+						await options.deleteAccountData?.({
+							id: user.id,
+							email: user.email,
+							emailVerified: stored?.emailVerified === true,
+						});
 					} catch (err) {
 						ctx.context.logger.error(
 							`account deletion failed (${hashedAccountId(user.id)}): ${errorLabel(err)}`,

@@ -2,6 +2,7 @@
  * What a sign-in or sign-up page needs for Google, with no server imports: the body a sign-up
  * sends, and what to say when Google sign-in comes back with an error.
  */
+import { TWO_FACTOR_UNAVAILABLE_ERROR, TWO_FACTOR_UNAVAILABLE_MESSAGE } from "./api-contract";
 
 /** The `authClient.signIn.social()` body for creating an account with Google. */
 export function googleSignUpBody(input: {
@@ -47,6 +48,7 @@ const MESSAGES: Record<string, string> = {
 	unable_to_link_account: "Google couldn't be connected. Try again.",
 	account_already_linked_to_different_user:
 		"That Google account is already connected to another account.",
+	[TWO_FACTOR_UNAVAILABLE_ERROR]: TWO_FACTOR_UNAVAILABLE_MESSAGE,
 };
 
 /** The message for an `?error=` code on the error page, or null when there is none. */
