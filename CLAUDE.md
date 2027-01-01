@@ -12,7 +12,8 @@ tests use placeholders.
   emails, database rate limits, a reset that ends every session, the server-side password
   policy and the account-deletion re-auth are the point of the package. No option may turn
   one off. An app adds checks through `plugins`; it never removes ours. A change that relaxes
-  any of them needs the owner's yes and an ADR in typescript-template first.
+  any of them needs the owner's yes and an ADR in typescript-template first. The only opt-outs so
+  far are `rateLimit`, `accountDeletion: false` and `twoFactor: false` (ADR-0039), off by default.
 - **No environment reads, no connections.** Everything an app knows comes in through
   `createAuth()` options. Never read `process.env` in `src/`.
 - **Peers, not bundled.** better-auth, drizzle-orm, next, next-safe-action, react and zod are

@@ -7,7 +7,7 @@ runs it on its own database: no app shares another's users or sessions.
 
 Design: [typescript-template#167](https://github.com/lurking-walrus/typescript-template/issues/167).
 Standard: `standards/engineering.md` in the org standards repository ("Authentication and authorization").
-Decisions it carries: the template's ADR-0012, ADR-0029, ADR-0030 and ADR-0031.
+Decisions it carries: the template's ADR-0012, ADR-0029, ADR-0030, ADR-0031 and ADR-0039.
 
 What every app gets, with nothing to turn on (some can be
 [left out or changed](#leaving-parts-out)):
