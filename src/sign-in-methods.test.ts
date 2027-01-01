@@ -251,3 +251,24 @@ describe("the React pieces", () => {
 		expect(html).toContain("Loading");
 	});
 });
+
+describe("limits", () => {
+	it("lets the list be read 30 times a minute, and keeps every other limit", async () => {
+		const db = await createTestDb();
+		const browser = new Browser(packageApp(db), "192.0.2.9");
+		expect((await browser.signUp()).status).toBe(200);
+		const statuses = async (times: number, path: string, body?: object) => {
+			const seen: number[] = [];
+			for (let i = 0; i < times; i++) seen.push((await browser.send(path, body)).status);
+			return seen;
+		};
+		expect(await statuses(31, "/sign-in-methods")).toEqual([...Array(30).fill(200), 429]);
+		// Each takes a password.
+		const wrong = { provider: "google", password: "not the password" };
+		const tries = await statuses(11, "/sign-in-methods/disconnect", wrong);
+		expect(tries.slice(0, 10)).not.toContain(429);
+		expect(tries[10]).toBe(429);
+		// The sign-in page's own question stays under better-auth's rule.
+		expect(await statuses(4, "/sign-in-methods/pending")).toEqual([200, 200, 200, 429]);
+	});
+});
