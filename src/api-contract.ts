@@ -8,3 +8,8 @@ export const TWO_FACTOR_REQUIRED_ERROR = "two_factor_required";
 
 /** The page where an account sets up its authenticator. */
 export const TWO_FACTOR_SETUP_PATH = "/two-factor/setup";
+
+/** The error code and message for a sign-in that `createAuth({ twoFactor: false })` refuses. */
+export const TWO_FACTOR_UNAVAILABLE_ERROR = "TWO_FACTOR_UNAVAILABLE";
+export const TWO_FACTOR_UNAVAILABLE_MESSAGE =
+	"This account has two-factor sign-in turned on, and this app can't ask for your code, so it can't sign you in. Contact support.";

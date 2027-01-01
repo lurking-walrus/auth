@@ -16,12 +16,19 @@
  *  5. The second factor belongs to the account, not the sign-in method: the plugin only
  *     challenges `/sign-in/email`, so a Google sign-in would walk past it.
  *     `socialSecondFactor()` closes that.
+ *
+ * With `createAuth({ twoFactor: false })` none of the routes exist. An account that already has
+ * two-factor on is then refused a session (`refuseEnrolledSessions()`), never let in on less.
  */
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { deleteSessionCookie } from "better-auth/cookies";
 import { generateRandomString } from "better-auth/crypto";
 import { twoFactor } from "better-auth/plugins";
+import { eq } from "drizzle-orm";
+import { TWO_FACTOR_UNAVAILABLE_ERROR, TWO_FACTOR_UNAVAILABLE_MESSAGE } from "./api-contract";
+import { type DatabaseSource, resolveDatabase } from "./database";
+import { user as userTable } from "./schema";
 import { safeNextPath, TWO_FACTOR_PAGE } from "./two-factor-page";
 
 /** better-auth's own challenge cookie name (not exported by the plugin). */
@@ -229,4 +236,43 @@ export function twoFactorPlugins(options: { issuer: string; required: boolean })
 		twoFactorGuard({ required: options.required }),
 		socialSecondFactor(),
 	] satisfies BetterAuthPlugin[];
+}
+
+/**
+ * In place of `twoFactorPlugins()` when two-factor is off: the plugin's tables and the
+ * `twoFactorEnabled` field, with no routes and no hooks. Account deletion still reads an
+ * earlier enrolment through them and asks for its code.
+ */
+export function twoFactorRecords() {
+	return {
+		id: "two-factor-records",
+		schema: twoFactor().schema,
+	} satisfies BetterAuthPlugin;
+}
+
+/**
+ * A `session.create.before` database hook for an app with two-factor off: no new session for an
+ * account that has it on, however the session was about to be made (password, Google, an email
+ * link, an app's own plugin), since nothing here can ask for the code. The one exception is
+ * `/change-password`, which replaces a session that already passed the second factor.
+ */
+export function refuseEnrolledSessions(options: {
+	database: DatabaseSource;
+	userTable?: typeof userTable;
+}) {
+	const table = options.userTable ?? userTable;
+	return async (session: { userId: string }, ctx?: unknown): Promise<void> => {
+		if ((ctx as { path?: string } | null | undefined)?.path === "/change-password") return;
+		const [row] = await resolveDatabase(options.database)
+			.select({ enrolled: table.twoFactorEnabled })
+			.from(table)
+			.where(eq(table.id, session.userId))
+			.limit(1);
+		if (row?.enrolled) {
+			throw new APIError("FORBIDDEN", {
+				code: TWO_FACTOR_UNAVAILABLE_ERROR,
+				message: TWO_FACTOR_UNAVAILABLE_MESSAGE,
+			});
+		}
+	};
 }

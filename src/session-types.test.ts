@@ -41,6 +41,14 @@ function withPlugins() {
 function without() {
 	return createAuth(options);
 }
+function turnedOff() {
+	return createAuth({
+		...options,
+		twoFactor: false,
+		accountDeletion: false,
+		rateLimit: { enabled: false },
+	});
+}
 function widened(plugins: BetterAuthPlugin[]) {
 	return createAuth({ ...options, plugins });
 }
@@ -80,5 +88,12 @@ describe("$Infer.Session", () => {
 		expectTypeOf<Plain["user"]["twoFactorEnabled"]>().toEqualTypeOf<Enabled>();
 		expectTypeOf<All["user"]["twoFactorEnabled"]>().toEqualTypeOf<Enabled>();
 		expectTypeOf<Widened["user"]["twoFactorEnabled"]>().toEqualTypeOf<Enabled>();
+	});
+
+	it("is the same with two-factor, account deletion and rate limits turned off", () => {
+		type Off = SessionOf<ReturnType<typeof turnedOff>>;
+		type Plain = SessionOf<ReturnType<typeof without>>;
+		expectTypeOf<Off["user"]>().toEqualTypeOf<Plain["user"]>();
+		expectTypeOf<Off["session"]>().toEqualTypeOf<Plain["session"]>();
 	});
 });

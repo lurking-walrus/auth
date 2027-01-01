@@ -16,18 +16,25 @@
  *  - a provider's access and refresh tokens are stored encrypted with the auth secret;
  *  - two-factor sign-in (TOTP + backup codes), also after Google or Apple, required by
  *    default (`requireTwoFactor`, ADR-0030; two-factor.ts, two-factor-policy.ts).
+ *
+ * `twoFactor: false` and `rateLimit` let an app narrow the last two; the defaults are the above.
  */
 import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { getOAuthState } from "better-auth/api";
 import type { DatabaseSource } from "./database";
 import { type GoogleRelay, googleRelayPlugin } from "./google-relay";
-import { AUTH_RATE_RULES } from "./rate-rules";
+import { mergeRateRules, type RateLimitOptions } from "./rate-rules";
 import type { signupInvite, user } from "./schema";
 import { publicSignupOpen } from "./signup";
 import { admitSignup, emailSignUpGate, redeemInviteOnCreate } from "./signup-invite";
 import { createDatabaseInviteStore } from "./signup-invite-store";
 import { socialSignUpGate, stampSocialSignUpConsent } from "./social-sign-up-gate";
-import { authenticatorLabel, twoFactorPlugins } from "./two-factor";
+import {
+	authenticatorLabel,
+	refuseEnrolledSessions,
+	twoFactorPlugins,
+	twoFactorRecords,
+} from "./two-factor";
 
 export type SocialCredentials = {
 	/** `relay` is deprecated: give each app its own Google client (README). */
@@ -113,6 +120,9 @@ export function hardenedAuthOptions(options: {
 	/** The app's own URL; its host is the label an authenticator app shows. */
 	appUrl: string | undefined;
 	requireTwoFactor: boolean;
+	/** False: no two-factor routes, and no session for an account that has it on. Default true. */
+	twoFactor?: boolean;
+	rateLimit?: RateLimitOptions;
 	/** The app's own copies of the tables, when it has them. */
 	tables?: { user?: typeof user; signupInvite?: typeof signupInvite };
 }) {
@@ -123,6 +133,7 @@ export function hardenedAuthOptions(options: {
 	});
 	const store = createDatabaseInviteStore(options.database, options.tables?.signupInvite);
 	const admit = admitSignup({ isPublicSignupOpen, store });
+	const twoFactorOff = options.twoFactor === false;
 	const redeem = redeemInviteOnCreate({
 		isPublicSignupOpen,
 		store,
@@ -142,22 +153,36 @@ export function hardenedAuthOptions(options: {
 						redeem(data, ctx as { path?: string; body?: unknown } | null),
 				},
 			},
+			...(twoFactorOff
+				? {
+						session: {
+							create: {
+								before: refuseEnrolledSessions({
+									database: options.database,
+									userTable: options.tables?.user,
+								}),
+							},
+						},
+					}
+				: {}),
 		},
 		rateLimit: {
-			enabled: true,
+			enabled: options.rateLimit?.enabled ?? true,
 			window: 60,
 			max: 100,
 			storage: "database" as const,
-			customRules: AUTH_RATE_RULES,
+			customRules: mergeRateRules(options.rateLimit?.rules),
 		},
 		plugins: [
 			emailSignUpGate({ legalVersion: options.legalVersion, admit }),
 			socialSignUpGate({ legalVersion: options.legalVersion, isSignupAllowed: admit }),
 			...(options.social.google?.relay ? [googleRelayPlugin(options.social.google.relay)] : []),
-			...twoFactorPlugins({
-				issuer: authenticatorLabel(options.appUrl),
-				required: options.requireTwoFactor,
-			}),
+			...(twoFactorOff
+				? [twoFactorRecords()]
+				: twoFactorPlugins({
+						issuer: authenticatorLabel(options.appUrl),
+						required: options.requireTwoFactor,
+					})),
 		] satisfies BetterAuthPlugin[],
 	} satisfies Partial<BetterAuthOptions>;
 }

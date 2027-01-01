@@ -56,9 +56,9 @@ const PUBLIC: Record<string, string> = {
 		ACCOUNT_DELETION_ERROR AccountDeletionBlockedError Auth AuthDatabase AuthEmail AuthPolicy
 		AuthSchema CreateAuthOptions DatabaseSource DeletedAccount GoogleRelay INVITE_DEFAULT_DAYS
 		INVITE_MAX_DAYS INVITE_REFUSED_MESSAGE INVITE_REQUIRED_MESSAGE InviteStore MobileOptions
-		NotOwnedError OwnedRef OwnedTable SocialCredentials allTables assertOwnedRefs authPolicyOf
+		NotOwnedError OwnedRef OwnedTable PurgeTables SocialCredentials allTables assertOwnedRefs authPolicyOf
 		createAuth createDatabaseInviteStore createInvite hasPasswordLogin inviteHashOf listInvites
-		newInvite ownedBy revokeInvite tableName
+		newInvite ownedBy purgeAuthRows revokeInvite tableName
 	`,
 	"./client": CLIENT,
 	"./schema": "account authTables rateLimit session signupInvite twoFactor user verification",

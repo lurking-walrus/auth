@@ -11,7 +11,7 @@ export {
 	AccountDeletionBlockedError,
 	type DeletedAccount,
 } from "./account-deletion";
-export { allTables, tableName } from "./account-purge";
+export { allTables, type PurgeTables, purgeAuthRows, tableName } from "./account-purge";
 export * from "./client";
 export {
 	type Auth,

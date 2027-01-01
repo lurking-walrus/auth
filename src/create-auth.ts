@@ -33,6 +33,7 @@ import { nextCookies as nextCookiesPlugin } from "./next-cookies";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordError } from "./password";
 import { pluginTableRefusal } from "./plugin-tables";
 import { recordAuthPolicy } from "./policy";
+import { type RateLimitOptions, rateLimitRefusal } from "./rate-rules";
 import * as authSchema from "./schema";
 import { USER_ADDITIONAL_FIELDS } from "./user-fields";
 
@@ -76,8 +77,22 @@ export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	legalVersion: string;
 	/** Anyone may sign up. Default false: only a new install's first account, and invitations. */
 	signupEnabled?: boolean;
-	/** Every account needs an authenticator before it can use the app. Default true. */
+	/**
+	 * Every account needs an authenticator before it can use the app. Default true, or false
+	 * with `twoFactor: false`.
+	 */
 	requireTwoFactor?: boolean;
+	/**
+	 * Offer two-factor sign-in. Default true. False mounts no `/two-factor/*` route, for an app
+	 * with no two-factor pages; the tables stay, so there is no migration. An account that
+	 * already has it on can't sign in at all, by any method.
+	 */
+	twoFactor?: boolean;
+	/**
+	 * Limits per client address, counted in the database. `rules` are merged over the package's
+	 * own by path. `enabled: false` is for local development and end-to-end tests only.
+	 */
+	rateLimit?: RateLimitOptions;
 	/**
 	 * Refuse a password or Google sign-in until the email is verified. Default true. The
 	 * template passes `env.NODE_ENV === "production"` so local development and e2e stay
@@ -90,6 +105,11 @@ export type CreateAuthOptions<P extends BetterAuthPlugin[] = []> = {
 	signInMethods?: Pick<SignInMethodsOptions, "isRecentSignIn" | "checkPassword">;
 	/** Sends the reset-password and email-verification messages. */
 	sendEmail: (email: AuthEmail) => Promise<void>;
+	/**
+	 * Mount `POST /account/delete`. Default true. False is for an app with its own deletion flow:
+	 * that flow does its own re-authentication and calls `purgeAuthRows()`.
+	 */
+	accountDeletion?: boolean;
 	/**
 	 * The app's own part of deleting an account, run before the auth rows go: cancel billing,
 	 * delete rows that name the person without a foreign key to `user.id`. Throw
@@ -173,6 +193,32 @@ export function weakeningOption(
 	return null;
 }
 
+/** Why these options contradict each other or hold a value that can't be used, or null. */
+export function optionRefusal(
+	options: Pick<
+		CreateAuthOptions<BetterAuthPlugin[]>,
+		| "twoFactor"
+		| "requireTwoFactor"
+		| "rateLimit"
+		| "accountDeletion"
+		| "deleteAccountData"
+		| "plugins"
+	>,
+): string | null {
+	if (options.twoFactor === false) {
+		if (options.requireTwoFactor === true) {
+			return "`requireTwoFactor: true` needs two-factor, which `twoFactor: false` turns off";
+		}
+		if (options.plugins?.some((plugin) => plugin.id === "two-factor")) {
+			return "`twoFactor: false` can't be used with a two-factor plugin in `plugins`";
+		}
+	}
+	if (options.accountDeletion === false && options.deleteAccountData) {
+		return "`deleteAccountData` never runs with `accountDeletion: false`, so leave one of them out";
+	}
+	return rateLimitRefusal(options.rateLimit);
+}
+
 /** The shortest secret that may sign and encrypt. */
 const MIN_SECRET_LENGTH = 32;
 
@@ -227,11 +273,14 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 	if (!options.legalVersion) throw new Error("createAuth: `legalVersion` is required.");
 	const weakening = weakeningOption(options);
 	if (weakening) throw new Error(`createAuth: ${weakening}, so it is refused.`);
+	const badOption = optionRefusal(options);
+	if (badOption) throw new Error(`createAuth: ${badOption}.`);
 	const relay = options.social?.google?.relay;
 	const badRelay = relay && googleRelayRefusal(relay);
 	if (badRelay) throw new Error(`createAuth: ${badRelay}.`);
 
-	const requireTwoFactor = options.requireTwoFactor ?? true;
+	const twoFactor = options.twoFactor ?? true;
+	const requireTwoFactor = options.requireTwoFactor ?? twoFactor;
 	const requireEmailVerification = options.requireEmailVerification ?? true;
 	const signupEnabled = options.signupEnabled ?? false;
 	const linkExpirySeconds = options.linkExpirySeconds ?? 60 * 60;
@@ -251,6 +300,8 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 		signupEnabled,
 		appUrl: options.baseURL,
 		requireTwoFactor,
+		twoFactor,
+		rateLimit: options.rateLimit,
 		social: options.social ?? {},
 		requireEmailVerification,
 		tables,
@@ -348,12 +399,16 @@ export function createAuth<const P extends BetterAuthPlugin[] = []>(options: Cre
 				// relay, which it wraps.
 				signInMethods(options.signInMethods),
 				// Settings, Security, Delete account (ADR-0031): the app's data first, then every auth row.
-				accountDeletion({
-					deleteAccountData: async (account) => {
-						await options.deleteAccountData?.(account);
-						await purgeAuthRows(resolveDatabase(options.db), account, tables as PurgeTables);
-					},
-				}),
+				...(options.accountDeletion === false
+					? []
+					: [
+							accountDeletion({
+								deleteAccountData: async (account) => {
+									await options.deleteAccountData?.(account);
+									await purgeAuthRows(resolveDatabase(options.db), account, tables as PurgeTables);
+								},
+							}),
+						]),
 				...(mobile?.plugins ?? []),
 			],
 			(options.plugins ?? []) as P,

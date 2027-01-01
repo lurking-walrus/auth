@@ -7,9 +7,10 @@ runs it on its own database: no app shares another's users or sessions.
 
 Design: [typescript-template#167](https://github.com/lurking-walrus/typescript-template/issues/167).
 Standard: `standards/engineering.md` in the org standards repository ("Authentication and authorization").
-Decisions it carries: the template's ADR-0012, ADR-0029, ADR-0030 and ADR-0031.
+Decisions it carries: the template's ADR-0012, ADR-0029, ADR-0030, ADR-0031 and ADR-0039.
 
-What every app gets, with nothing to turn on:
+What every app gets, with nothing to turn on (some can be
+[left out or changed](#leaving-parts-out)):
 
 - **Closed sign-up.** Only a new install's first account signs up freely; after that,
   single-use invitations (stored as a SHA-256, expiring, optionally bound to one address).
@@ -129,7 +130,8 @@ export const auth = createAuth({
 		apple: { clientId: env.APPLE_CLIENT_ID, clientSecret: env.APPLE_CLIENT_SECRET },
 	},
 	sendEmail: ({ to, subject, text }) => sendEmail({ to, subject, text }),
-	// The app's part of deleting an account, before the auth rows go.
+	// The app's part of deleting an account, before the auth rows go. `account.emailVerified`
+	// says whether rows matched by address alone are really this person's.
 	deleteAccountData: async (account) => {
 		try {
 			await cancelBilling(account.id);
@@ -138,7 +140,9 @@ export const auth = createAuth({
 				"Your subscription couldn't be cancelled, so the account wasn't deleted. Try again in a minute.",
 			);
 		}
-		await db.delete(supportRequest).where(eq(supportRequest.email, account.email.toLowerCase()));
+		if (account.emailVerified) {
+			await db.delete(supportRequest).where(eq(supportRequest.email, account.email.toLowerCase()));
+		}
 	},
 	mobile: { appScheme: APP_SCHEME, development: env.NODE_ENV === "development" },
 });
@@ -157,7 +161,10 @@ The package reads no environment variables: everything comes in as an option.
 | `legalVersion` | required | The Terms version a sign-up must carry |
 | `sendEmail` | required | Sends `{ kind, to, subject, text, url }` for reset and verification links |
 | `signupEnabled` | `false` | Anyone may sign up without an invitation |
-| `requireTwoFactor` | `true` | Every account needs an authenticator before using the app |
+| `requireTwoFactor` | `true` (`false` with `twoFactor: false`) | Every account needs an authenticator before using the app |
+| `twoFactor` | `true` | `false` mounts no two-factor route: [leaving parts out](#leaving-parts-out) |
+| `rateLimit` | on, the package's rules | `{ enabled, rules }`: [leaving parts out](#leaving-parts-out) |
+| `accountDeletion` | `true` | `false` mounts no `POST /account/delete` |
 | `requireEmailVerification` | `true` | A password or Google sign-in waits for a verified email |
 | `social` | none | `google` (`relay` optional, deprecated), `apple`, `microsoft` (`tenantId` optional), each on only with id and secret |
 | `signInMethods` | 5 minutes, better-auth's verifier | `{ isRecentSignIn, checkPassword }`: the app's own rules for [connecting sign-in methods](#connect-google-to-an-existing-account) |
@@ -171,8 +178,61 @@ The package reads no environment variables: everything comes in as an option.
 | `advanced` | none | Passed to better-auth (cookie prefix, IP headers) |
 
 `createAuth()` throws on the better-auth options that would switch off its CSRF and origin
-checks or its rate limits. `plugins` is for adding
+checks or its client-address tracking (which the rate limits need). `plugins` is for adding
 checks; never use a plugin to undo one of the package's (the test kit would catch most).
+
+#### Leaving parts out
+
+For an app that can't use a part yet. Leave these options out and nothing changes.
+
+**`twoFactor: false`**, for an app without two-factor pages. No `/two-factor/*` route exists,
+and `requireTwoFactor` is off (passing `requireTwoFactor: true` with it throws). The tables and
+the `twoFactorEnabled` field stay, so there is no migration.
+
+- An account that already has two-factor on **can't sign in, by any method**: the app can't ask
+  for its code, and won't let it in on less. A password or ID-token sign-in answers 403
+  `TWO_FACTOR_UNAVAILABLE`; a Google redirect comes back with `?error=TWO_FACTOR_UNAVAILABLE`.
+  Check for such accounts before you turn it off.
+- Sessions they already have keep working, a password change included. Deleting the account
+  still asks for a code.
+- `createCliAuth()` and `createAuthHelpers()` don't take this option: give `createCliAuth()`
+  `requireTwoFactor: false`.
+- The types of `auth.api` still list the two-factor methods; they aren't there at run time.
+
+**`rateLimit`** changes the limits, which stay counted in the database:
+
+```ts
+createAuth({
+	// ...
+	rateLimit: {
+		// Merged over the package's rules by path. `false` removes the limit on that path.
+		rules: { "/sign-in/email": { window: 60, max: 10 } },
+	},
+});
+```
+
+`window` (seconds) and `max` must be positive integers. A path may end in `*`; an exact path
+wins over a wildcard. **`enabled: false` is for local development and end-to-end tests only.**
+Never let it reach production: nothing then slows down password or code guessing.
+
+**`accountDeletion: false`**, for an app that keeps its own deletion flow. There is no
+`POST /account/delete`, and passing `deleteAccountData` with it throws, since it would never
+run. Your flow then owns everything that endpoint did: the typed confirmation, the password or
+a fresh sign-in, the second factor, refusing tokens, and clearing the session cookie. For the
+auth rows, delete your own rows that have no foreign key to `user.id`, then:
+
+```ts
+import { purgeAuthRows } from "@kornorg/auth";
+
+await purgeAuthRows(db, { id: user.id, email: user.email }); // from the session, never the request
+```
+
+It removes the account's `verification` rows (reset tokens, challenges, provider-link states),
+the invitations naming its address and the user row, with everything that cascades from it.
+Pass your own tables as a third argument if you define them. It is **not atomic**: Neon's HTTP
+driver has no interactive transactions, so each statement commits by itself. The user row goes
+last, so after a failure the account is still there and running it again finishes. With a
+driver that has transactions, pass the transaction in place of `db`.
 
 #### The secret, and builds
 
@@ -595,7 +655,8 @@ defineAuthFlowSuite({
 
 It signs up, invites, resets, enrols two-factor, deletes an account and tries to make itself
 an admin, against the app's real migrations and options, and checks that a request from
-another origin is refused. `build` must apply every override. Because the overrides replace the
+another origin is refused. With `twoFactor: false` or `accountDeletion: false`, pass the same
+to the suite and it checks that those routes are absent. `build` must apply every override. Because the overrides replace the
 app's own switches, `app` is what checks the policy the app actually runs with.
 
 ```ts
