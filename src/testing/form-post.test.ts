@@ -11,6 +11,7 @@ describe("formPostProblems", () => {
 			"among other attributes",
 			`<form class="a>b" novalidate method='post' id=f>${password}</form>`,
 		],
+		["spaces around the equals sign", `<form method = "post">${password}</form>`],
 		["several", `<form method="post">${password}</form><form method="post"></form>`],
 	])("passes a form that posts: %s", (_, html) => {
 		expect(formPostProblems(html)).toEqual([]);

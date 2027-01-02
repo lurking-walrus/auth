@@ -10,7 +10,7 @@
 const TAG_NAME = /[a-z][^\s/>]*/iy;
 const GAP = /[\s/]*/y;
 const ATTRIBUTE_NAME = /[^\s/>][^\s/>=]*/y;
-const EQUALS = /\s*=\s*/y;
+const SPACE = /\s*/y;
 const BARE_VALUE = /[^\s>]*/y;
 
 type Tag = { name: string; attributes: Map<string, string> };
@@ -48,7 +48,10 @@ function openingTags(html: string): Tag[] {
 			const key = take(ATTRIBUTE_NAME)?.toLowerCase();
 			if (!key) break;
 			let value = "";
-			if (take(EQUALS)) {
+			take(SPACE);
+			if (html[at] === "=") {
+				at += 1;
+				take(SPACE);
 				const quote = html[at];
 				if (quote === '"' || quote === "'") {
 					at += 1;
