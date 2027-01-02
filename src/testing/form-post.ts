@@ -4,20 +4,68 @@
  * password among them, in the address bar, the history and the request logs.
  */
 
-// Comments and the text of scripts and styles come first, so a "<form" inside one isn't a form.
-// A tag is read whole, quoted values included, so neither is one inside an attribute.
-const MARKUP =
-	/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1\s*>|<([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
-const ATTRIBUTE = /([^\s"'/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g;
+// Read by position, as a browser does, not with one expression over the whole page: comments and
+// the text of scripts and styles are skipped, and a quoted value is taken whole, so a "<form"
+// inside any of them isn't a form. Every pattern is sticky, tried at one place only.
+const TAG_NAME = /[a-z][^\s/>]*/iy;
+const GAP = /[\s/]*/y;
+const ATTRIBUTE_NAME = /[^\s/>][^\s/>=]*/y;
+const EQUALS = /\s*=\s*/y;
+const BARE_VALUE = /[^\s>]*/y;
 
-function attributes(source: string): Map<string, string> {
-	const found = new Map<string, string>();
-	for (const [, name, double, single, bare] of source.matchAll(ATTRIBUTE)) {
-		const key = (name ?? "").toLowerCase();
-		// A browser keeps the first of two attributes with one name.
-		if (!found.has(key)) found.set(key, double ?? single ?? bare ?? "");
+type Tag = { name: string; attributes: Map<string, string> };
+
+/** Every opening tag in `html` that is closed with ">". */
+function openingTags(html: string): Tag[] {
+	const tags: Tag[] = [];
+	let at = 0;
+	const take = (pattern: RegExp): string | undefined => {
+		pattern.lastIndex = at;
+		const found = pattern.exec(html)?.[0];
+		if (found !== undefined) at += found.length;
+		return found;
+	};
+	/** Moves past the next `end`, or to the end of the page. */
+	const skipPast = (end: string): string => {
+		const found = html.indexOf(end, at);
+		const skipped = html.slice(at, found < 0 ? html.length : found);
+		at = found < 0 ? html.length : found + end.length;
+		return skipped;
+	};
+	const lower = html.toLowerCase();
+
+	while (at < html.length) {
+		skipPast("<");
+		if (html.startsWith("!--", at)) {
+			skipPast("-->");
+			continue;
+		}
+		const name = take(TAG_NAME)?.toLowerCase();
+		if (!name) continue;
+		const attributes = new Map<string, string>();
+		for (;;) {
+			take(GAP);
+			const key = take(ATTRIBUTE_NAME)?.toLowerCase();
+			if (!key) break;
+			let value = "";
+			if (take(EQUALS)) {
+				const quote = html[at];
+				if (quote === '"' || quote === "'") {
+					at += 1;
+					value = skipPast(quote);
+				} else value = take(BARE_VALUE) ?? "";
+			}
+			// A browser keeps the first of two attributes with one name.
+			if (!attributes.has(key)) attributes.set(key, value);
+		}
+		if (html[at] !== ">") continue;
+		tags.push({ name, attributes });
+		if (name === "script" || name === "style") {
+			const end = lower.indexOf(`</${name}`, at);
+			at = end < 0 ? html.length : end;
+		}
 	}
-	return found;
+	return tags;
 }
 
 /**
@@ -32,19 +80,16 @@ function attributes(source: string): Map<string, string> {
 export function formPostProblems(html: string): string[] {
 	const problems: string[] = [];
 	let forms = 0;
-	for (const [, , tag, rest] of html.matchAll(MARKUP)) {
-		if (!tag) continue;
-		const name = tag.toLowerCase();
-		const given = attributes(rest ?? "");
+	for (const { name, attributes } of openingTags(html)) {
 		if (name === "form") {
 			forms += 1;
-			const method = given.get("method");
+			const method = attributes.get("method");
 			if (method?.toLowerCase() !== "post") {
 				const said = method === undefined ? "no method" : `method="${method}"`;
 				problems.push(`form ${forms} has ${said}: add method="post"`);
 			}
 		}
-		const override = given.get("formmethod");
+		const override = attributes.get("formmethod");
 		if (override !== undefined && override.toLowerCase() !== "post") {
 			problems.push(`a <${name}> has formmethod="${override}", which overrides its form's method`);
 		}

@@ -49,6 +49,9 @@ describe("formPostProblems", () => {
 		["one only in a script", `<script>const s = '<form method="post"></form>';</script>`],
 		["one only in a comment", '<!-- <form method="post"></form> -->'],
 		["one only in an attribute", `<div data-html='<form method="post">'></div>`],
+		["one whose tag never closes", '<form method="post"'],
+		["many comment openings", "<!--".repeat(100_000)],
+		["many unclosed quotes", '<a"'.repeat(100_000)],
 	])("reports HTML with no form: %s", (_, html) => {
 		expect(formPostProblems(html)).toEqual(["no <form> in this HTML, so nothing was checked"]);
 	});
