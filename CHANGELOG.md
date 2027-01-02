@@ -6,6 +6,18 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.12.0] - 2027-01-01
+
+Nothing changes unless you call the new function. No table changes, so no migration.
+
+### Added
+
+- `formPostProblems(html)` in `@kornorg/auth/testing`: checks that the server's rendering of
+  your auth forms submits by POST. A form without `method="post"` that is submitted before the
+  script has loaded puts its fields in the address bar. It reports every form that does not
+  post, a `formmethod` that overrides one, and HTML with no form at all. If your app has its
+  own test for this, you can replace it; see the README, "Forms that post".
+
 ## [0.11.0] - 2027-01-01
 
 Nothing changes unless you import one of the two new entry points. No table changes, so no

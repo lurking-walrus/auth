@@ -65,7 +65,7 @@ Node 24 or later. ESM only.
 | `@kornorg/auth/origin-verify` | `originVerifyValue()`, the CDN's proof, for infrastructure code. Only `node:crypto` |
 | `@kornorg/auth/cli` | `createCliAuth()`: [command-line sign-in](#command-line-sign-in), the server half |
 | `@kornorg/auth/cli/schema` | The two tables it needs |
-| `@kornorg/auth/testing` | The test kit: test database, auth-flow suite, tenant-isolation suite, account-purge coverage |
+| `@kornorg/auth/testing` | The test kit: test database, auth-flow suite, tenant-isolation suite, account-purge coverage, a check that auth forms post |
 
 ## What is public
 
@@ -429,6 +429,8 @@ A plugin model that would be stored in one of the package's tables is refused. A
 `passwordError`, `passwordScore`, `signUpSchema`, `normalizeInviteCode`,
 `deletionRequestRefusal`, `twoFactorErrorMessage`, `safeNextPath`.
 
+Give every auth form `method="post"`, and [test it](#forms-that-post).
+
 ### 6. Operator scripts
 
 An invite script imports `newInvite()` (a code and the hash to store) or `createInvite(db, …)`;
@@ -776,6 +778,40 @@ the attacker with the victim's ids (`callRoute`, `callAction`). The suite assert
 rows didn't change and the answer names none of the victim's ids. A `check` returns what the call
 answered; one that returns nothing fails unless the spec says why in `noOutput`. A new route without a spec
 fails the suite. So does a `"use server"` inside a file rather than at its top.
+
+### Forms that post
+
+What the server sends works before the script has loaded, and then the browser submits the
+form itself. Without `method="post"` it uses GET, and the password is in the address bar.
+`formPostProblems(html)` takes the server's rendering of your forms, so the app renders them
+with its own `react-dom` and mocks:
+
+```tsx
+// src/__tests__/auth-forms-post.test.tsx
+import { formPostProblems } from "@kornorg/auth/testing";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vitest";
+import { AuthForm } from "@/components/auth-form";
+import { ResetPasswordForm } from "@/components/reset-password-form";
+
+vi.mock("next/navigation", () => ({
+	useRouter: () => ({}),
+	useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("@/lib/auth-client", () => ({ authClient: {}, signIn: {}, signUp: {} }));
+
+it.each([
+	["sign-in", <AuthForm key="in" mode="sign-in" />],
+	["sign-up", <AuthForm key="up" mode="sign-up" />],
+	["reset-password", <ResetPasswordForm key="reset" token="made-up-token" />],
+])("posts the %s form", (_, form) => {
+	expect(formPostProblems(renderToStaticMarkup(form))).toEqual([]);
+});
+```
+
+It returns one line for each form without `method="post"` (any case), whatever its fields, for
+each `formmethod` that says otherwise, and for HTML with no form at all, so a component that
+renders nothing can't pass. Render every component that takes a password or a token.
 
 ## Taking updates
 

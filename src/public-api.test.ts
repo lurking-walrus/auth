@@ -76,7 +76,7 @@ const PUBLIC: Record<string, string> = {
 		AuthPolicy CallInit CliAuthHarness CliAuthSuiteOptions CookieJar HTTP_METHODS IsolationAccount IsolationHarness IsolationSpec
 		TenantIsolationSuiteOptions TestDb accountPurgeCoverage authPost callAction callRoute
 		createTestDb defineAccountPurgeSuite defineAuthFlowSuite defineCliAuthSuite defineTenantIsolationSuite
-		discoverActions discoverRoutes insertUser leaks nextClientAddress rowsNaming secretOfTotpUri
+		discoverActions discoverRoutes formPostProblems insertUser leaks nextClientAddress rowsNaming secretOfTotpUri
 		totp
 	`,
 	"./google":

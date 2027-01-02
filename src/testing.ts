@@ -1,7 +1,7 @@
 /**
  * `@kornorg/auth/testing`: the test kit an app runs in its own Vitest suite, so a new version
  * of this package proves, in that app, that sign-in still holds and that one account still
- * can't reach another's data.
+ * can't reach another's data. `formPostProblems` checks the app's own auth forms.
  *
  * Needs `vitest` and `@electric-sql/pglite` (plus `drizzle-kit` when tables come from the
  * schema rather than migrations) in the app's devDependencies. Never import it from app code.
@@ -24,6 +24,7 @@ export {
 	defineCliAuthSuite,
 } from "./testing/cli-auth";
 export { createTestDb, insertUser, type TestDb } from "./testing/db";
+export { formPostProblems } from "./testing/form-post";
 export {
 	type AuthHandler,
 	authPost,
