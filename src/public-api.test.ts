@@ -86,6 +86,8 @@ const PUBLIC: Record<string, string> = {
 		ConnectPrompt ConnectPromptProps SignInMethods SignInMethodsClassNames SignInMethodsProps
 		connectPromptMessage usePendingSignInMethod
 	`,
+	"./client-ip": "ClientIp ClientIpOptions createClientIp",
+	"./origin-verify": "originVerifyValue",
 };
 
 const file = (entry: string) =>

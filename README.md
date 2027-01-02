@@ -61,13 +61,15 @@ Node 24 or later. ESM only.
 | `@kornorg/auth/google-button` | `GoogleButton`, the "Continue with Google" button (React) |
 | `@kornorg/auth/sign-in-methods` | [`ConnectPrompt` and `SignInMethods`](#connect-google-to-an-existing-account), for the sign-in and account pages (React) |
 | `@kornorg/auth/next` | `createAuthHelpers()` (sessions, pages, JSON routes), `createActionClients()`, `toNextJsHandler` |
+| `@kornorg/auth/client-ip` | `createClientIp()`: [whose rate limit a request counts against](#whose-limit-a-request-counts-against), behind a CDN or proxy (server only) |
+| `@kornorg/auth/origin-verify` | `originVerifyValue()`, the CDN's proof, for infrastructure code. Only `node:crypto` |
 | `@kornorg/auth/cli` | `createCliAuth()`: [command-line sign-in](#command-line-sign-in), the server half |
 | `@kornorg/auth/cli/schema` | The two tables it needs |
 | `@kornorg/auth/testing` | The test kit: test database, auth-flow suite, tenant-isolation suite, account-purge coverage |
 
 ## What is public
 
-The names the ten entry points export, the `createAuth()` options and the tables in
+The names the twelve entry points export, the `createAuth()` options and the tables in
 `./schema`. Nothing else: a file inside `dist/`, the plugins and hooks `createAuth()` adds, and
 their order can change in any release. `src/public-api.test.ts` lists every exported name.
 
@@ -312,6 +314,61 @@ import { auth } from "@/lib/auth";
 export const runtime = "nodejs";
 export const { GET, POST } = toNextJsHandler(auth);
 ```
+
+#### Whose limit a request counts against
+
+better-auth limits sign-in per client address, and an address header is only as good as whoever
+set it. Behind a CDN or edge proxy, `createClientIp()` believes the visitor's address only with
+the CDN's proof:
+
+```ts
+// src/lib/client-ip.ts
+import { createClientIp } from "@kornorg/auth/client-ip";
+
+export const clientIp = createClientIp({
+	secret: env.BETTER_AUTH_SECRET,
+	label: "my-app:cloudfront-origin-verify",
+});
+
+// createAuth({ advanced: { ipAddress: { ipAddressHeaders: [clientIp.header] } }, ... })
+
+// src/app/api/auth/[...all]/route.ts
+const handlers = toNextJsHandler(auth);
+export const GET = async (request: Request) => handlers.GET(await clientIp.withClientIp(request));
+export const POST = async (request: Request) => handlers.POST(await clientIp.withClientIp(request));
+```
+
+The CDN sets both headers on every request, replacing whatever the visitor sent:
+`x-viewer-ip` (the address that connected to it) and `x-origin-verify`. Infrastructure code
+works out the second from `./origin-verify`, which loads only `node:crypto`:
+
+```ts
+import { originVerifyValue } from "@kornorg/auth/origin-verify";
+
+originVerifyValue(secret, "my-app:cloudfront-origin-verify"); // same secret, same label
+```
+
+| Returned | What it is |
+| --- | --- |
+| `header` | The header better-auth is told to read, `x-client-ip` unless you pass `header` |
+| `withClientIp(request)` | The request with that header set from `clientIp`, or removed. Never the caller's value |
+| `clientIp(headers)` | The visitor's address for sign-in, or null |
+| `formAddress(headers)` | The address for a limit on your own forms: the proven one, else the last `x-forwarded-for` entry, else `"unknown"` |
+| `originVerifyValue()` | The proof for this `secret` and `label` |
+
+- **Without the proof, `clientIp` is null** and those requests share one limit. A missing secret
+  counts as no proof.
+- **`trustConnectingAddress: true`** makes `clientIp` use the last `x-forwarded-for` entry
+  instead. Pass it only when what is directly in front of the app appends the connecting address
+  itself, as API Gateway does. Otherwise the caller writes that entry and gets a new limit with
+  each new value. The address appended may be a proxy's, which several visitors share. For
+  `next dev` and tests, which have no CDN, pass `trustConnectingAddress: !isProduction`.
+- **`keepUnparsedFormAddress: true`** lets `formAddress` use a last entry that is not an IP
+  address as it is, for end-to-end tests that send one made-up value per run. The same
+  condition applies.
+- IPv6 addresses are counted by their /64.
+- The `label` is used exactly as given. Changing it, or giving the CDN a different one, makes
+  every request unproven. After rotating the secret, update the CDN with the app.
 
 ### 4. Sessions, pages and actions
 
