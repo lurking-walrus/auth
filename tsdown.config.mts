@@ -12,6 +12,8 @@ export default defineConfig({
 		google: "src/google.ts",
 		"google-button": "src/google-button.ts",
 		"sign-in-methods": "src/sign-in-methods.ts",
+		"client-ip": "src/client-ip.ts",
+		"origin-verify": "src/origin-verify.ts",
 	},
 	format: ["esm"],
 	platform: "node",

@@ -6,6 +6,24 @@ All notable changes to `@kornorg/auth` are recorded here, newest first. The form
 GitHub Release notes, so it is written for the app developer deciding whether to merge the
 Dependabot PR that brings it in.
 
+## [0.11.0] - 2027-01-01
+
+Nothing changes unless you import one of the two new entry points. No table changes, so no
+migration.
+
+### Added
+
+- `@kornorg/auth/client-ip`: `createClientIp({ secret, label })` answers whose rate limit a
+  request counts against, behind a CDN or proxy that proves itself with `x-origin-verify`. It
+  returns `clientIp`, `formAddress`, `withClientIp`, `originVerifyValue` and the header name to
+  give better-auth. Without the proof, sign-in believes no address unless you pass
+  `trustConnectingAddress`. See the README, "Whose limit a request counts against".
+- `@kornorg/auth/origin-verify`: `originVerifyValue(secret, label)`, the same proof for
+  infrastructure code, without loading better-auth.
+
+If you replace your own helper with this one, pass the `label` you already use, unchanged, and
+your header name if it isn't `x-client-ip`.
+
 ## [0.10.0] - 2027-01-01
 
 Nothing changes unless you pass a new option, with two small exceptions below. No table
